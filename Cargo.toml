@@ -30,6 +30,7 @@ pedantic = { priority = -1, level = "warn" }
 cargo = { priority = -1, level = "warn" }
 nursery = { priority = -1, level = "warn" }
 use_self = "allow"
+multiple-crate-versions = "allow"
 
 [dependencies]
 futures-core = "0.3"
