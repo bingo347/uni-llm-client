@@ -20,17 +20,16 @@ ollama = []
 deepseek = []
 live-tests = []
 
-[lints]
-clippy.correctness = { priority = -1, level = "deny" }
-clippy.suspicious = { priority = -1, level = "deny" }
-clippy.complexity = { priority = -1, level = "deny" }
-clippy.perf = { priority = -1, level = "deny" }
-clippy.style = { priority = -1, level = "warn" }
-clippy.pedantic = { priority = -1, level = "warn" }
-clippy.cargo = { priority = -1, level = "warn" }
-clippy.nursery = { priority = -1, level = "warn" }
-clippy.multiple-crate-versions = "allow"
-clippy.use_self = "allow"
+[lints.clippy]
+correctness = { priority = -1, level = "deny" }
+suspicious = { priority = -1, level = "deny" }
+complexity = { priority = -1, level = "deny" }
+perf = { priority = -1, level = "deny" }
+style = { priority = -1, level = "warn" }
+pedantic = { priority = -1, level = "warn" }
+cargo = { priority = -1, level = "warn" }
+nursery = { priority = -1, level = "warn" }
+use_self = "allow"
 
 [dependencies]
 futures-core = "0.3"
@@ -43,6 +42,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 wiremock = "0.6"
