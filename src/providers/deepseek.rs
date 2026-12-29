@@ -1,0 +1,230 @@
+//! `DeepSeek` adapter (OpenAI-compatible Chat Completions).
+//!
+//! `DeepSeek` speaks the `OpenAI` wire format, so message/response mapping
+//! is shared with [`super::openai`]. Differences: the base URL,
+//! `max_tokens` instead of `max_completion_tokens`, and no Responses API
+//! (generation goes through chat). Embeddings are not implemented —
+//! `DeepSeek` does not offer an embeddings endpoint.
+
+use crate::{
+    Chat, ChatRequest, ChatResponse, FinishReason, Generate, GenerateRequest, GenerateResponse,
+    Message, ModelId, ModelInfo, Models, Provider, UniClient, UniError, UniEvent, UniStream,
+    WithDefaultModel, WithoutDefaultModel,
+    providers::{
+        TransportResult as _, check_status, get_json,
+        openai::{
+            insert_if_absent, merge_extra, messages_to_wire, parse_chat_response,
+            parse_stream_payload, tools_to_wire,
+        },
+        post_json, require_model,
+        sse::sse_payloads,
+    },
+};
+use async_stream::try_stream;
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+
+const DEFAULT_BASE_URL: &str = "https://api.deepseek.com";
+
+/// The `DeepSeek` provider.
+#[derive(Debug, Clone)]
+pub struct DeepSeek {
+    http: reqwest::Client,
+    api_key: String,
+    base_url: String,
+}
+
+impl Provider for DeepSeek {
+    const NAME: &'static str = "deepseek";
+}
+
+/// Builder for [`DeepSeek`].
+#[derive(Debug, Clone)]
+pub struct DeepSeekBuilder {
+    api_key: String,
+    base_url: Option<String>,
+    retry: usize,
+}
+
+impl DeepSeekBuilder {
+    /// Creates a builder requiring an API key.
+    pub fn new(api_key: impl Into<String>) -> Self {
+        Self {
+            api_key: api_key.into(),
+            base_url: None,
+            retry: 0,
+        }
+    }
+
+    /// Overrides the base URL (e.g. for an OpenAI-compatible gateway).
+    #[must_use]
+    pub fn base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = Some(base_url.into());
+        self
+    }
+
+    /// Sets the retry budget for retryable errors.
+    #[must_use]
+    pub const fn retry(mut self, retry: usize) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    /// Builds the client without a default model.
+    #[must_use]
+    pub fn build(self) -> UniClient<DeepSeek, WithoutDefaultModel> {
+        let retry = self.retry;
+        UniClient::new(self.provider(), None, retry)
+    }
+
+    /// Builds the client with a default model.
+    pub fn model(self, model: impl Into<ModelId>) -> UniClient<DeepSeek, WithDefaultModel> {
+        let retry = self.retry;
+        UniClient::new(self.provider(), Some(model.into()), retry)
+    }
+
+    fn provider(self) -> DeepSeek {
+        // The API key travels as a default header so that both the shared
+        // `post_json`/`get_json` helpers and streaming sends are authenticated.
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::AUTHORIZATION,
+            reqwest::header::HeaderValue::from_str(&format!("Bearer {}", self.api_key))
+                .expect("API key is valid header value"),
+        );
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .build()
+            .expect("reqwest client builds");
+        DeepSeek {
+            http,
+            api_key: self.api_key,
+            base_url: self.base_url.unwrap_or_else(|| DEFAULT_BASE_URL.to_owned()),
+        }
+    }
+}
+
+impl DeepSeek {
+    fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base_url.trim_end_matches('/'), path)
+    }
+
+    fn chat_body(req: &ChatRequest, model: &str, stream: bool) -> Value {
+        let mut body = json!({
+            "model": model,
+            "messages": messages_to_wire(&req.messages),
+            "stream": stream,
+        });
+        if !req.tools.is_empty() {
+            insert_if_absent(&mut body, "tools", tools_to_wire(&req.tools));
+        }
+        if req.json_schema.is_some() {
+            // DeepSeek enforces schemas through a forced tool; the plain
+            // `json_object` mode is the graceful non-streaming fallback.
+            insert_if_absent(&mut body, "response_format", json!({"type": "json_object"}));
+        }
+        if let Some(temperature) = req.temperature {
+            insert_if_absent(&mut body, "temperature", json!(temperature));
+        }
+        if let Some(max_tokens) = req.max_tokens {
+            insert_if_absent(&mut body, "max_tokens", json!(max_tokens));
+        }
+        merge_extra(&mut body, &req.extra);
+        body
+    }
+}
+
+impl Chat for DeepSeek {
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, UniError> {
+        let model = require_model(DeepSeek::NAME, req.model.clone())?;
+        let body = Self::chat_body(req, &model, false);
+        let value = post_json(
+            DeepSeek::NAME,
+            &self.http,
+            &self.url("/chat/completions"),
+            &body,
+            Some(model),
+        )
+        .await?;
+        parse_chat_response(value)
+    }
+
+    fn chat_stream(&self, req: &ChatRequest) -> UniStream {
+        let url = self.url("/chat/completions");
+        let http = self.http.clone();
+        let api_key = self.api_key.clone();
+        // The body is built inside the stream so that a missing model can be
+        // reported as a stream error instead of silently posting `"model": ""`.
+        let req = req.clone();
+        let model = req.model.clone();
+        Box::pin(try_stream! {
+            let model = require_model(DeepSeek::NAME, model)?;
+            let body = Self::chat_body(&req, &model, true);
+            let response = http.post(&url).bearer_auth(&api_key).json(&body).send().await.map_transport(DeepSeek::NAME)?;
+            let response = check_status(DeepSeek::NAME, response, Some(model)).await?;
+            let mut finish: Option<FinishReason> = None;
+            let mut payloads = Box::pin(sse_payloads(DeepSeek::NAME, response.bytes_stream()));
+            while let Some(payload) = payloads.as_mut().next().await {
+                let payload = payload?;
+                if payload == "[DONE]" {
+                    break;
+                }
+                for event in parse_stream_payload(&payload, &mut finish) {
+                    yield event;
+                }
+            }
+            yield UniEvent::Done(finish);
+        })
+    }
+}
+
+impl Generate for DeepSeek {
+    /// `DeepSeek` has no Responses API; generation goes through chat.
+    async fn generate(&self, req: &GenerateRequest) -> Result<GenerateResponse, UniError> {
+        let model = require_model(DeepSeek::NAME, req.model.clone())?;
+        let mut messages = Vec::new();
+        if let Some(system) = &req.system {
+            messages.push(Message::system(system.clone()));
+        }
+        messages.push(Message::user(req.prompt.clone()));
+        let chat_req = ChatRequest {
+            model: Some(model),
+            messages,
+            tools: Vec::new(),
+            json_schema: req.json_schema.clone(),
+            temperature: req.temperature,
+            max_tokens: req.max_tokens,
+            extra: req.extra.clone(),
+        };
+        let body = Self::chat_body(&chat_req, chat_req.model.as_deref().unwrap_or_default(), false);
+        let value = post_json(
+            DeepSeek::NAME,
+            &self.http,
+            &self.url("/chat/completions"),
+            &body,
+            chat_req.model,
+        )
+        .await?;
+        parse_chat_response(value).map(GenerateResponse::from_chat_response)
+    }
+}
+
+impl Models for DeepSeek {
+    async fn models(&self) -> Result<Vec<ModelInfo>, UniError> {
+        let value = get_json(DeepSeek::NAME, &self.http, &self.url("/models")).await?;
+        Ok(value
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        item.get("id")
+                            .and_then(Value::as_str)
+                            .map(|id| ModelInfo { id: id.to_owned() })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+}

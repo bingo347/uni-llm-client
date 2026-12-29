@@ -35,29 +35,47 @@ OpenAI-compatible API, etc.).
 ## Example
 
 ```rust
-use uni_llm_client::{Message, UniClient};
+use uni_llm_client::{Chat, ChatRequest, Message, OllamaBuilder};
 
-# async fn main() -> Result<(), uni_llm_client::UniError> {
-// Native Ollama — no API key required
-let ollama = UniClient::ollama()
-    .base_url("http://localhost:11434")
-    .model("qwen3")? // default model expressed in the type system
-    .build();
+# async fn run() -> Result<(), uni_llm_client::UniError> {
+// OpenAI — one builder per provider, the model lives in the type system
+let openai = uni_llm_client::OpenAiBuilder::new("sk-...")
+    .model("gpt-4o");
+
+// Native Ollama — no API key required; the default model can be omitted,
+// then every call takes the model explicitly: `.chat("llama3.2", request)`
+let ollama = OllamaBuilder::new().model("qwen3");
 
 let answer = ollama
-    .chat(vec![Message::user("Hello!")])
+    .chat(ChatRequest::new(vec![Message::user("Hello!")]))
     .await?;
 # Ok(()) }
 ```
 
-A custom provider plugs in by implementing the `Provider` trait and the
-operation traits (`Chat`, `Generate`, `Tools`, `Embeddings`, …) — a
-provider implements only the operations its API supports.
+Streaming yields a single `UniEvent` stream regardless of the provider:
+
+```rust
+use futures_util::StreamExt;
+use uni_llm_client::{Chat, ChatRequest, Message, OpenAiBuilder};
+
+# async fn run() -> Result<(), uni_llm_client::UniError> {
+let mut stream = OpenAiBuilder::new("sk-...")
+    .model("gpt-4o")
+    .chat_stream(ChatRequest::new(vec![Message::user("Hello!")]));
+while let Some(event) = stream.next().await {
+    println!("{event:?}"); // TextDelta, ThinkingDelta, ToolCallDelta, Usage, Done
+}
+# Ok(()) }
+```
+
+A provider plugs in by implementing the operation traits (`Chat`,
+`Generate`, `Embeddings`, `Models`) — a provider implements only the
+operations its API supports.
 
 ## Architecture
 
-- `UniClient<P: Provider>` — generic over a trait, no enum dispatcher,
-  native AFIT (no `async-trait`)
+- `UniClient<P, M>` — generic over the provider marker and the default-model
+  marker (`WithModel`/`NoModel`), no enum dispatch, no `async-trait`
 - One trait per request type; shared traits for equivalent endpoints
   (`/api/tags` for Ollama and `/models` for OpenAI — one trait)
 - Errors — a single `UniError` (thiserror); retry with exponential

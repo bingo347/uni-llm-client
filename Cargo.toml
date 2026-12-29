@@ -30,10 +30,14 @@ pedantic = { priority = -1, level = "warn" }
 cargo = { priority = -1, level = "warn" }
 nursery = { priority = -1, level = "warn" }
 use_self = "allow"
-multiple-crate-versions = "allow"
+multiple_crate_versions = "allow"
+# Embedding vectors (f64 -> f32) and small wire indices are cast deliberately.
+cast_possible_truncation = "allow"
 
 [dependencies]
+async-stream = "0.3"
 futures-core = "0.3"
+futures-util = { version = "0.3", features = ["async-await"] }
 reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "stream",

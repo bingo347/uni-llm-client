@@ -19,6 +19,10 @@ A universal Rust library for working with five LLM API providers through a singl
 - **`lib.rs` contains only documentation, module declarations, and
   reexports** — no other code.
 - **Dependencies in `Cargo.toml` are sorted alphabetically.**
+- **No silencing lints to make errors disappear.** Fix compiler errors and
+  lint warnings at their root. Don't use `#[allow]` attribute. If a warning
+  cannot be fixed, leave it in place and report it to the maintainer
+  instead of suppressing it.
 
 ## 1. Goals
 
@@ -189,7 +193,10 @@ Users compile only the providers they need.
 
 ```text
 src/
-├── lib.rs              # docs, `pub mod` declarations, reexports only
+├── lib.rs              # docs, module declarations, reexports only
+├── client.rs           # UniClient<P, M> + provider builders live with providers
+├── error.rs            # UniError (thiserror)
+├── types.rs            # request/response/event types, markers, ToolDefinition
 ├── api/                # operation traits (one trait per request type)
 │   ├── mod.rs          # pub(crate) module decls + `pub use` of traits
 │   ├── chat.rs         # trait Chat
@@ -198,6 +205,8 @@ src/
 │   └── models.rs       # trait Models
 └── providers/          # native per-provider adapters
     ├── mod.rs          # pub(crate) module decls (+ cfg-gated per feature)
+    ├── http.rs         # shared reqwest helpers, status/error mapping
+    ├── sse.rs          # SSE + NDJSON line/payload streams
     ├── anthropic.rs
     ├── deepseek.rs
     ├── gemini.rs
