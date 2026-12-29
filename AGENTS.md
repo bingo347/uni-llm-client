@@ -16,6 +16,9 @@ A universal Rust library for working with five LLM API providers through a singl
 - **English only** in `README.md`, `AGENTS.md`, and code comments.
   (Conversation with the maintainer may be in Russian; documentation and
   comments are English.)
+- **`lib.rs` contains only documentation, module declarations, and
+  reexports** — no other code.
+- **Dependencies in `Cargo.toml` are sorted alphabetically.**
 
 ## 1. Goals
 
@@ -182,7 +185,31 @@ Users compile only the providers they need.
   (GenerateClient / ChatClient).
 - Naming of UniEvent variants and the extra field.
 
-## 11. Sources
+## 11. Module structure
+
+```text
+src/
+├── lib.rs              # docs, `pub mod` declarations, reexports only
+├── api/                # operation traits (one trait per request type)
+│   ├── mod.rs          # pub(crate) module decls + `pub use` of traits
+│   ├── chat.rs         # trait Chat
+│   ├── embeddings.rs   # trait Embeddings
+│   ├── generate.rs     # trait Generate
+│   └── models.rs       # trait Models
+└── providers/          # native per-provider adapters
+    ├── mod.rs          # pub(crate) module decls (+ cfg-gated per feature)
+    ├── anthropic.rs
+    ├── deepseek.rs
+    ├── gemini.rs
+    ├── ollama.rs
+    └── openai.rs
+```
+
+- `api/` — unified operation traits; `providers/` — implementations.
+- Submodules are `pub(crate)`, the public surface is reexported via
+  `mod.rs` / `lib.rs`.
+
+## 12. Sources
 
 - OpenAI Chat Completions: https://developers.openai.com/api/reference/chat-completions/overview
 - Anthropic Messages: https://platform.claude.com/docs/en/api/messages
