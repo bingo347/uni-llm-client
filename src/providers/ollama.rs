@@ -32,6 +32,7 @@ impl Provider for Ollama {
 #[derive(Debug, Clone)]
 pub struct OllamaBuilder {
     base_url: Option<String>,
+    default_model: Option<ModelId>,
     retry: usize,
 }
 
@@ -41,6 +42,7 @@ impl OllamaBuilder {
     pub const fn new() -> Self {
         Self {
             base_url: None,
+            default_model: None,
             retry: 0,
         }
     }
@@ -59,28 +61,31 @@ impl OllamaBuilder {
         self
     }
 
+    /// Sets the default model for client
+    #[must_use]
+    pub fn model(mut self, model: impl Into<ModelId>) -> Self {
+        self.default_model = Some(model.into());
+        self
+    }
+
     /// Builds the client. Requests carry their own model; when one omits
     /// it, the client default (if any) applies, otherwise the request is
     /// sent without a model field and the server may apply its own default.
     #[must_use]
     pub fn build(self) -> UniClient<Ollama> {
-        let retry = self.retry;
-        UniClient::new(self.provider(), None, retry)
-    }
-
-    /// Builds the client with a default model applied to requests that
-    /// omit one.
-    #[must_use]
-    pub fn model(self, model: impl Into<ModelId>) -> UniClient<Ollama> {
-        let retry = self.retry;
-        UniClient::new(self.provider(), Some(model.into()), retry)
-    }
-
-    fn provider(self) -> Ollama {
-        Ollama {
-            http: reqwest::Client::new(),
-            base_url: self.base_url.unwrap_or_else(|| DEFAULT_BASE_URL.to_owned()),
-        }
+        let Self {
+            base_url,
+            default_model,
+            retry,
+        } = self;
+        UniClient::new(
+            Ollama {
+                http: reqwest::Client::new(),
+                base_url: base_url.unwrap_or_else(|| DEFAULT_BASE_URL.to_owned()),
+            },
+            default_model,
+            retry,
+        )
     }
 }
 

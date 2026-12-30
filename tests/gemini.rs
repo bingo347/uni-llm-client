@@ -15,6 +15,7 @@ fn client(server: &MockServer) -> Client {
     GeminiBuilder::new("goog-test")
         .base_url(format!("{}/v1beta", server.uri()))
         .model("gemini-2.0-flash")
+        .build()
 }
 
 fn sse(body: &str) -> ResponseTemplate {
@@ -214,6 +215,7 @@ fn client_with_model(server: &MockServer, model: &str) -> UniClient<Gemini> {
     GeminiBuilder::new("goog-test")
         .base_url(format!("{}/v1beta", server.uri()))
         .model(model)
+        .build()
 }
 
 #[tokio::test]

@@ -15,6 +15,7 @@ fn client(server: &MockServer) -> Client {
     OpenAiBuilder::new("sk-test")
         .base_url(format!("{}/v1", server.uri()))
         .model("gpt-4o")
+        .build()
 }
 
 fn sse(body: &str) -> ResponseTemplate {

@@ -15,6 +15,7 @@ fn client(server: &MockServer) -> Client {
     OllamaBuilder::new()
         .base_url(server.uri())
         .model("llama3.2")
+        .build()
 }
 
 #[tokio::test]

@@ -13,8 +13,9 @@ type Client = UniClient<Anthropic>;
 
 fn client(server: &MockServer) -> Client {
     AnthropicBuilder::new("sk-ant-test")
-        .base_url(server.uri())
         .model("claude-sonnet-4-5")
+        .base_url(server.uri())
+        .build()
 }
 
 fn sse(body: &str) -> ResponseTemplate {

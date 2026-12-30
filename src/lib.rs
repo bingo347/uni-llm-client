@@ -12,7 +12,7 @@
 //! use uni_llm_client::{ChatRequest, Message, OpenAiBuilder};
 //!
 //! # async fn run() -> Result<(), uni_llm_client::UniError> {
-//! let client = OpenAiBuilder::new("sk-...").model("gpt-4o");
+//! let client = OpenAiBuilder::new("sk-...").model("gpt-4o").build();
 //! let response = client
 //!     .chat(&ChatRequest::new(vec![Message::user("Hello!")]))
 //!     .await?;

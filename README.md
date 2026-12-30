@@ -46,7 +46,7 @@ let openai = uni_llm_client::OpenAiBuilder::new("sk-...")
 
 // Native Ollama — no API key required; a client without a default model
 // simply sends requests as-is, and the server may apply its own default.
-let ollama = OllamaBuilder::new().model("qwen3");
+let ollama = OllamaBuilder::new().model("qwen3").build();
 
 let answer = ollama
     .chat(&ChatRequest::new(vec![Message::user("Hello!")]))

@@ -14,6 +14,7 @@ fn client(server: &MockServer) -> Client {
     DeepSeekBuilder::new("sk-ds-test")
         .base_url(server.uri())
         .model("deepseek-chat")
+        .build()
 }
 
 fn sse(body: &str) -> ResponseTemplate {

@@ -42,6 +42,7 @@ impl Provider for DeepSeek {
 pub struct DeepSeekBuilder {
     api_key: String,
     base_url: Option<String>,
+    default_model: Option<ModelId>,
     retry: usize,
 }
 
@@ -51,6 +52,7 @@ impl DeepSeekBuilder {
         Self {
             api_key: api_key.into(),
             base_url: None,
+            default_model: None,
             retry: 0,
         }
     }
@@ -69,41 +71,49 @@ impl DeepSeekBuilder {
         self
     }
 
+    /// Sets the default model for client
+    #[must_use]
+    pub fn model(mut self, model: impl Into<ModelId>) -> Self {
+        self.default_model = Some(model.into());
+        self
+    }
+
     /// Builds the client. Requests carry their own model; when one omits
     /// it, the client default (if any) applies, otherwise the request is
     /// sent without a model field and the server may apply its own default.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the API key is not a valid HTTP header value.
     #[must_use]
     pub fn build(self) -> UniClient<DeepSeek> {
-        let retry = self.retry;
-        UniClient::new(self.provider(), None, retry)
-    }
-
-    /// Builds the client with a default model applied to requests that
-    /// omit one.
-    #[must_use]
-    pub fn model(self, model: impl Into<ModelId>) -> UniClient<DeepSeek> {
-        let retry = self.retry;
-        UniClient::new(self.provider(), Some(model.into()), retry)
-    }
-
-    fn provider(self) -> DeepSeek {
+        let Self {
+            api_key,
+            base_url,
+            default_model,
+            retry,
+        } = self;
         // The API key travels as a default header so that both the shared
         // `post_json`/`get_json` helpers and streaming sends are authenticated.
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(
             reqwest::header::AUTHORIZATION,
-            reqwest::header::HeaderValue::from_str(&format!("Bearer {}", self.api_key))
+            reqwest::header::HeaderValue::from_str(&format!("Bearer {api_key}"))
                 .expect("API key is valid header value"),
         );
         let http = reqwest::Client::builder()
             .default_headers(headers)
             .build()
             .expect("reqwest client builds");
-        DeepSeek {
-            http,
-            api_key: self.api_key,
-            base_url: self.base_url.unwrap_or_else(|| DEFAULT_BASE_URL.to_owned()),
-        }
+        UniClient::new(
+            DeepSeek {
+                http,
+                api_key,
+                base_url: base_url.unwrap_or_else(|| DEFAULT_BASE_URL.to_owned()),
+            },
+            default_model,
+            retry,
+        )
     }
 }
 
