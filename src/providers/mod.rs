@@ -26,7 +26,8 @@ pub use self::ollama::{Ollama, OllamaBuilder};
 pub use self::openai::{OpenAi, OpenAiBuilder};
 
 pub(crate) use self::http::{
-    TransportResult, check_status, decode_json, get_json, post_json, require_model,
+    TransportResult, check_status, decode_json, get_json, merge_extra, post_json,
+    require_model,
 };
 
 /// A marker trait for LLM API providers.

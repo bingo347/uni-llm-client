@@ -7,7 +7,8 @@ use crate::{
     ModelInfo, Models, Provider, Role, ToolCall, ToolCallDelta, ToolDefinition, UniClient,
     UniError, UniEvent, UniStream, Usage, WithDefaultModel, WithoutDefaultModel,
     providers::{
-        TransportResult as _, check_status, decode_json, get_json, post_json, require_model,
+        TransportResult as _, check_status, decode_json, get_json, merge_extra, post_json,
+        require_model,
         sse::ndjson_lines,
     },
 };
@@ -105,11 +106,23 @@ fn options(req: &ChatRequest) -> Value {
             .expect("object")
             .insert("temperature".to_owned(), json!(temperature));
     }
+    if let Some(top_p) = req.top_p {
+        options
+            .as_object_mut()
+            .expect("object")
+            .insert("top_p".to_owned(), json!(top_p));
+    }
     if let Some(max_tokens) = req.max_tokens {
         options
             .as_object_mut()
             .expect("object")
             .insert("num_predict".to_owned(), json!(max_tokens));
+    }
+    if let Some(max_context) = req.max_context {
+        options
+            .as_object_mut()
+            .expect("object")
+            .insert("num_ctx".to_owned(), json!(max_context));
     }
     options
 }
@@ -213,13 +226,6 @@ fn tools_to_wire(tools: &[ToolDefinition]) -> Value {
     )
 }
 
-fn merge_extra(body: &mut Value, extra: &serde_json::Map<String, Value>) {
-    if let Some(map) = body.as_object_mut() {
-        for (key, value) in extra {
-            map.entry(key.clone()).or_insert_with(|| value.clone());
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Response mapping
@@ -464,11 +470,23 @@ impl Generate for Ollama {
                 .expect("object")
                 .insert("temperature".to_owned(), json!(temperature));
         }
+        if let Some(top_p) = req.top_p {
+            options
+                .as_object_mut()
+                .expect("object")
+                .insert("top_p".to_owned(), json!(top_p));
+        }
         if let Some(max_tokens) = req.max_tokens {
             options
                 .as_object_mut()
                 .expect("object")
                 .insert("num_predict".to_owned(), json!(max_tokens));
+        }
+        if let Some(max_context) = req.max_context {
+            options
+                .as_object_mut()
+                .expect("object")
+                .insert("num_ctx".to_owned(), json!(max_context));
         }
         if !options.as_object().is_some_and(serde_json::Map::is_empty) {
             body.as_object_mut()

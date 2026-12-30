@@ -13,10 +13,10 @@ use crate::{
     providers::{
         TransportResult as _, check_status, get_json,
         openai::{
-            insert_if_absent, merge_extra, messages_to_wire, parse_chat_response,
-            parse_stream_payload, tools_to_wire,
+            insert_if_absent, messages_to_wire, parse_chat_response, parse_stream_payload,
+            tools_to_wire,
         },
-        post_json, require_model,
+        merge_extra, post_json, require_model,
         sse::sse_payloads,
     },
 };
@@ -126,6 +126,9 @@ impl DeepSeek {
         if let Some(temperature) = req.temperature {
             insert_if_absent(&mut body, "temperature", json!(temperature));
         }
+        if let Some(top_p) = req.top_p {
+            insert_if_absent(&mut body, "top_p", json!(top_p));
+        }
         if let Some(max_tokens) = req.max_tokens {
             insert_if_absent(&mut body, "max_tokens", json!(max_tokens));
         }
@@ -193,7 +196,9 @@ impl Generate for DeepSeek {
             tools: Vec::new(),
             json_schema: req.json_schema.clone(),
             temperature: req.temperature,
+            top_p: req.top_p,
             max_tokens: req.max_tokens,
+            max_context: req.max_context,
             extra: req.extra.clone(),
         };
         let body = Self::chat_body(&chat_req, chat_req.model.as_deref().unwrap_or_default(), false);

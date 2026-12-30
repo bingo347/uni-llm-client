@@ -131,3 +131,73 @@ pub fn require_model(provider: &'static str, model: Option<ModelId>) -> Result<M
         message: "no model specified in the request and none set on the client".to_owned(),
     })
 }
+
+/// Deep-merges user `extra` fields into a request body.
+///
+/// When both the body and `extra` hold an object under the same key, the
+/// objects are merged recursively, so `extra` can extend nested objects the
+/// adapter already populated (e.g. Ollama's `options`). Leaf values from
+/// `extra` take precedence over the adapter's own values.
+pub fn merge_extra(body: &mut Value, extra: &serde_json::Map<String, Value>) {
+    if let Some(target) = body.as_object_mut() {
+        merge_into(target, extra);
+    }
+}
+
+/// Recursively merges `source` into `target`; `source` wins at the leaves.
+fn merge_into(target: &mut serde_json::Map<String, Value>, source: &serde_json::Map<String, Value>) {
+    use serde_json::map::Entry;
+    for (key, value) in source {
+        match target.entry(key.clone()) {
+            Entry::Occupied(mut occupied) => {
+                let existing = occupied.get_mut();
+                let (Some(existing), Some(source)) = (existing.as_object_mut(), value.as_object())
+                else {
+                    *existing = value.clone();
+                    continue;
+                };
+                merge_into(existing, source);
+            }
+            Entry::Vacant(vacant) => {
+                vacant.insert(value.clone());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Map, Value, json};
+
+    use super::merge_extra;
+
+    #[test]
+    fn merge_extra_deep_merges_nested_objects() {
+        let mut body = json!({"options": {"temperature": 0.5, "num_predict": 100}});
+        let extra: Map<String, Value> =
+            serde_json::from_value(json!({"options": {"num_predict": 200, "top_k": 40}})).unwrap();
+        merge_extra(&mut body, &extra);
+        assert_eq!(
+            body,
+            json!({"options": {"temperature": 0.5, "num_predict": 200, "top_k": 40}})
+        );
+    }
+
+    #[test]
+    fn merge_extra_adds_missing_keys_and_keeps_scalars_merged() {
+        let mut body = json!({"model": "m", "options": {"num_ctx": 4096}});
+        let extra: Map<String, Value> = serde_json::from_value(
+            json!({"options": {"num_ctx": 8192}, "system": "extra system"}),
+        )
+        .unwrap();
+        merge_extra(&mut body, &extra);
+        assert_eq!(
+            body,
+            json!({
+                "model": "m",
+                "options": {"num_ctx": 8192},
+                "system": "extra system",
+            })
+        );
+    }
+}

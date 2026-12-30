@@ -35,8 +35,14 @@ pub struct ChatRequest {
     pub json_schema: Option<Value>,
     /// Sampling temperature.
     pub temperature: Option<f32>,
+    /// Nucleus sampling probability mass; providers ignore what they
+    /// do not support.
+    pub top_p: Option<f32>,
     /// Maximum number of output tokens.
     pub max_tokens: Option<u32>,
+    /// Context window budget in tokens (conversation history + output);
+    /// providers ignore what they do not support.
+    pub max_context: Option<u32>,
     /// Provider-specific extra body fields (escape hatch).
     pub extra: Map<String, Value>,
 }
@@ -137,7 +143,9 @@ impl ChatRequest {
             tools: Vec::new(),
             json_schema: None,
             temperature: None,
+            top_p: None,
             max_tokens: None,
+            max_context: None,
             extra: Map::new(),
         }
     }
@@ -170,10 +178,25 @@ impl ChatRequest {
         self
     }
 
+    /// Sets the nucleus sampling probability mass (`top_p`).
+    #[must_use]
+    pub const fn top_p(mut self, top_p: f32) -> Self {
+        self.top_p = Some(top_p);
+        self
+    }
+
     /// Sets the maximum number of output tokens.
     #[must_use]
     pub const fn max_tokens(mut self, max_tokens: u32) -> Self {
         self.max_tokens = Some(max_tokens);
+        self
+    }
+
+    /// Sets the context window budget in tokens (conversation history +
+    /// output). Providers ignore it where unsupported.
+    #[must_use]
+    pub const fn max_context(mut self, max_context: u32) -> Self {
+        self.max_context = Some(max_context);
         self
     }
 

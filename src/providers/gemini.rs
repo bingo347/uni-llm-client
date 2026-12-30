@@ -15,7 +15,9 @@ use crate::{
     FinishReason, Generate, GenerateRequest, GenerateResponse, ImageSource, Message, ModelId,
     ModelInfo, Models, Provider, Role, ToolCall, ToolCallDelta, ToolDefinition, UniClient,
     UniError, UniEvent, UniStream, Usage, WithDefaultModel, WithoutDefaultModel,
-    providers::{TransportResult as _, check_status, require_model, sse::sse_payloads},
+    providers::{
+        TransportResult as _, check_status, merge_extra, require_model, sse::sse_payloads,
+    },
 };
 
 const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
@@ -209,6 +211,9 @@ fn generation_config(req: &ChatRequest) -> Value {
     if let Some(temperature) = req.temperature {
         map.insert("temperature".to_owned(), json!(temperature));
     }
+    if let Some(top_p) = req.top_p {
+        map.insert("topP".to_owned(), json!(top_p));
+    }
     if let Some(max_tokens) = req.max_tokens {
         map.insert("maxOutputTokens".to_owned(), json!(max_tokens));
     }
@@ -221,13 +226,6 @@ fn generation_config(req: &ChatRequest) -> Value {
     config
 }
 
-fn merge_extra(body: &mut Value, extra: &serde_json::Map<String, Value>) {
-    if let Some(map) = body.as_object_mut() {
-        for (key, value) in extra {
-            map.entry(key.clone()).or_insert_with(|| value.clone());
-        }
-    }
-}
 
 fn build_body(req: &ChatRequest) -> Value {
     let (system_instruction, contents) = messages_to_wire(&req.messages);
@@ -557,7 +555,9 @@ impl Generate for Gemini {
             tools: Vec::new(),
             json_schema: req.json_schema.clone(),
             temperature: req.temperature,
+            top_p: req.top_p,
             max_tokens: req.max_tokens,
+            max_context: req.max_context,
             extra: req.extra.clone(),
         };
         let body = build_body(&chat_req);

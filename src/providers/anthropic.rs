@@ -10,7 +10,9 @@ use crate::{
     GenerateResponse, ImageSource, Message, ModelId, ModelInfo, Models, Provider, Role, ToolCall,
     ToolCallDelta, ToolDefinition, UniClient, UniError, UniEvent, UniStream, Usage,
     WithDefaultModel, WithoutDefaultModel,
-    providers::{TransportResult as _, check_status, require_model, sse::sse_payloads},
+    providers::{
+        TransportResult as _, check_status, merge_extra, require_model, sse::sse_payloads,
+    },
 };
 use async_stream::try_stream;
 use futures_util::StreamExt;
@@ -227,13 +229,6 @@ fn tools_to_wire(tools: &[ToolDefinition]) -> Value {
     )
 }
 
-fn merge_extra(body: &mut Value, extra: &serde_json::Map<String, Value>) {
-    if let Some(map) = body.as_object_mut() {
-        for (key, value) in extra {
-            map.entry(key.clone()).or_insert_with(|| value.clone());
-        }
-    }
-}
 
 fn build_body(req: &ChatRequest, model: &str, stream: bool) -> Value {
     let (system, messages) = messages_to_wire(&req.messages);
@@ -254,6 +249,9 @@ fn build_body(req: &ChatRequest, model: &str, stream: bool) -> Value {
     }
     if let Some(temperature) = req.temperature {
         map.insert("temperature".to_owned(), json!(temperature));
+    }
+    if let Some(top_p) = req.top_p {
+        map.insert("top_p".to_owned(), json!(top_p));
     }
     if let Some(schema) = &req.json_schema {
         // Structured outputs are configured via `output_config.format`.
@@ -546,7 +544,9 @@ impl Generate for Anthropic {
             tools: Vec::new(),
             json_schema: req.json_schema.clone(),
             temperature: req.temperature,
+            top_p: req.top_p,
             max_tokens: req.max_tokens,
+            max_context: req.max_context,
             extra: req.extra.clone(),
         };
         self.chat(&chat_req)

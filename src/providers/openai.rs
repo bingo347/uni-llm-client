@@ -6,7 +6,8 @@ use crate::{
     ModelInfo, Models, Provider, Role, ToolCall, ToolCallDelta, ToolDefinition, UniClient,
     UniError, UniEvent, UniStream, Usage, WithDefaultModel, WithoutDefaultModel,
     providers::{
-        TransportResult as _, check_status, get_json, post_json, require_model, sse::sse_payloads,
+        TransportResult as _, check_status, get_json, merge_extra, post_json, require_model,
+        sse::sse_payloads,
     },
 };
 use async_stream::try_stream;
@@ -239,15 +240,6 @@ pub(crate) fn insert_if_absent(body: &mut Value, key: &str, value: Value) {
     }
 }
 
-/// Merges the user's `extra` escape-hatch fields into the request body.
-pub(crate) fn merge_extra(body: &mut Value, extra: &Map<String, Value>) {
-    if let Some(map) = body.as_object_mut() {
-        for (key, value) in extra {
-            map.entry(key.clone()).or_insert_with(|| value.clone());
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Response mapping
 // ---------------------------------------------------------------------------
@@ -444,6 +436,9 @@ impl Chat for OpenAi {
         if let Some(temperature) = req.temperature {
             insert_if_absent(&mut body, "temperature", json!(temperature));
         }
+        if let Some(top_p) = req.top_p {
+            insert_if_absent(&mut body, "top_p", json!(top_p));
+        }
         if let Some(max_tokens) = req.max_tokens {
             insert_if_absent(&mut body, "max_completion_tokens", json!(max_tokens));
         }
@@ -489,6 +484,9 @@ impl Chat for OpenAi {
             if let Some(temperature) = req.temperature {
                 insert_if_absent(&mut body, "temperature", json!(temperature));
             }
+            if let Some(top_p) = req.top_p {
+                insert_if_absent(&mut body, "top_p", json!(top_p));
+            }
             if let Some(max_tokens) = req.max_tokens {
                 insert_if_absent(&mut body, "max_completion_tokens", json!(max_tokens));
             }
@@ -532,6 +530,9 @@ impl Generate for OpenAi {
         }
         if let Some(temperature) = req.temperature {
             insert_if_absent(&mut body, "temperature", json!(temperature));
+        }
+        if let Some(top_p) = req.top_p {
+            insert_if_absent(&mut body, "top_p", json!(top_p));
         }
         if let Some(max_tokens) = req.max_tokens {
             insert_if_absent(&mut body, "max_output_tokens", json!(max_tokens));
