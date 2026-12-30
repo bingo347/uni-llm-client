@@ -94,13 +94,16 @@ Runnable examples live in [examples/](examples/): chat, streaming and
 embeddings. The provider is selected at runtime — `UNI_PROVIDER`
 (`openai`, `anthropic`, `gemini`, `ollama` or `deepseek`; default
 `ollama`, so the examples work against a local server out of the box),
-`MODEL` overrides the model, and `<PROVIDER>_API_KEY` provides the key
-(e.g. `OPENAI_API_KEY`):
+`MODEL` overrides the model, `<PROVIDER>_API_KEY` provides the key
+(e.g. `OPENAI_API_KEY`) and `BASE_URL` overrides the endpoint:
 
 ```sh
 cargo run --example chat "Why is the sky blue?"
 
 OPENAI_API_KEY=sk-... UNI_PROVIDER=openai cargo run --example chat
+
+# Any OpenAI-compatible server — no key required
+BASE_URL=http://localhost:11434/v1 UNI_PROVIDER=openai cargo run --example chat
 
 MODEL=llama3.2 cargo run --example streaming
 
