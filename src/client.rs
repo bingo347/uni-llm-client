@@ -4,42 +4,30 @@ use crate::{
     Chat, ChatRequest, ChatResponse, Embedding, Embeddings, EmbeddingsRequest, Generate,
     GenerateRequest, GenerateResponse, ModelId, ModelInfo, Models, Provider, UniError, UniStream,
 };
-use std::{future::Future, marker::PhantomData, time::Duration};
-
-/// Marker: the client has **no** default model.
-///
-/// Calls on `UniClient<P, NoModel>` take the model as an argument.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WithoutDefaultModel;
-
-/// Marker: the client **has** a default model.
-///
-/// Calls on `UniClient<P, WithModel>` may omit the model in the request;
-/// the client's default is used instead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WithDefaultModel;
+use std::{future::Future, time::Duration};
 
 /// A universal LLM client over a [`Provider`].
 ///
-/// Generic over the provider type `P` (zero-cost dispatch, no enum) and
-/// the default-model marker `M`. Constructed through the per-provider
-/// builders ([`OpenAiBuilder`](crate::providers::openai::OpenAiBuilder) and
-/// siblings); `.model(...)` on a builder yields the `WithModel` variant.
+/// Generic over the provider type `P` (zero-cost dispatch, no enum).
+/// Constructed through the per-provider builders
+/// ([`OpenAiBuilder`](crate::providers::openai::OpenAiBuilder) and
+/// siblings); `.model(...)` on a builder sets the default model that is
+/// applied to requests omitting one. A request without a model and a
+/// client without a default is sent as-is, letting the server apply its
+/// own default where one exists.
 #[derive(Debug, Clone)]
-pub struct UniClient<P, M = WithoutDefaultModel> {
+pub struct UniClient<P> {
     provider: P,
     default_model: Option<ModelId>,
     retry: usize,
-    marker: PhantomData<fn() -> M>,
 }
 
-impl<P, M> UniClient<P, M> {
-    pub(crate) fn new(provider: P, default_model: Option<ModelId>, retry: usize) -> Self {
+impl<P> UniClient<P> {
+    pub(crate) const fn new(provider: P, default_model: Option<ModelId>, retry: usize) -> Self {
         Self {
             provider,
             default_model,
             retry,
-            marker: PhantomData,
         }
     }
 
@@ -54,12 +42,12 @@ impl<P, M> UniClient<P, M> {
     }
 
     /// The default model, when the client has one.
-    pub fn default_model(&self) -> Option<&str> {
-        self.default_model.as_deref()
+    pub const fn default_model(&self) -> Option<&ModelId> {
+        self.default_model.as_ref()
     }
 }
 
-impl<P: Provider + Models, M> UniClient<P, M> {
+impl<P: Provider + Models> UniClient<P> {
     /// Lists the models available through the provider.
     ///
     /// # Errors
@@ -70,100 +58,47 @@ impl<P: Provider + Models, M> UniClient<P, M> {
     }
 }
 
-impl<P: Provider + Chat> UniClient<P, WithDefaultModel> {
-    /// Chat; the request model is optional (client default applies).
+impl<P: Provider + Chat> UniClient<P> {
+    /// Chat; the model is taken from the request, or from the client's
+    /// default model when the request omits one.
     ///
     /// # Errors
     ///
     /// Errors from the provider's chat endpoint.
-    pub async fn chat(&self, req: ChatRequest) -> Result<ChatResponse, UniError> {
-        let req = req.with_default_model(self.default_model());
-        retry_call(self.retry, |_| self.provider.chat(&req)).await
+    pub async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, UniError> {
+        let default = self.default_model();
+        retry_call(self.retry, |_| self.provider.chat(req, default)).await
     }
 
     /// Streaming chat; the request model is optional.
     ///
     /// Not retried: a stream is committed once it starts.
-    pub fn chat_stream(&self, req: ChatRequest) -> UniStream {
-        self.provider
-            .chat_stream(&req.with_default_model(self.default_model()))
+    pub fn chat_stream(&self, req: &ChatRequest) -> UniStream {
+        self.provider.chat_stream(req, self.default_model())
     }
 }
 
-impl<P: Provider + Generate> UniClient<P, WithDefaultModel> {
-    /// Generate; the request model is optional.
+impl<P: Provider + Generate> UniClient<P> {
+    /// Generate; the model is taken from the request or the client default.
     ///
     /// # Errors
     ///
     /// Errors from the provider's generation endpoint.
-    pub async fn generate(&self, req: GenerateRequest) -> Result<GenerateResponse, UniError> {
-        let req = req.with_default_model(self.default_model());
-        retry_call(self.retry, |_| self.provider.generate(&req)).await
+    pub async fn generate(&self, req: &GenerateRequest) -> Result<GenerateResponse, UniError> {
+        let default = self.default_model();
+        retry_call(self.retry, |_| self.provider.generate(req, default)).await
     }
 }
 
-impl<P: Provider + Embeddings> UniClient<P, WithDefaultModel> {
-    /// Embeddings; the request model is optional.
+impl<P: Provider + Embeddings> UniClient<P> {
+    /// Embeddings; the model is taken from the request or the client default.
     ///
     /// # Errors
     ///
     /// Errors from the provider's embeddings endpoint.
-    pub async fn embeddings(&self, req: EmbeddingsRequest) -> Result<Vec<Embedding>, UniError> {
-        let req = req.with_default_model(self.default_model());
-        retry_call(self.retry, |_| self.provider.embeddings(&req)).await
-    }
-}
-
-impl<P: Provider + Chat> UniClient<P, WithoutDefaultModel> {
-    /// Chat with an explicit model.
-    ///
-    /// # Errors
-    ///
-    /// Errors from the provider's chat endpoint.
-    pub async fn chat(
-        &self,
-        model: impl Into<ModelId>,
-        req: ChatRequest,
-    ) -> Result<ChatResponse, UniError> {
-        let req = req.model(model);
-        retry_call(self.retry, |_| self.provider.chat(&req)).await
-    }
-
-    /// Streaming chat with an explicit model.
-    pub fn chat_stream(&self, model: impl Into<ModelId>, req: ChatRequest) -> UniStream {
-        self.provider.chat_stream(&req.model(model))
-    }
-}
-
-impl<P: Provider + Generate> UniClient<P, WithoutDefaultModel> {
-    /// Generate with an explicit model.
-    ///
-    /// # Errors
-    ///
-    /// Errors from the provider's generation endpoint.
-    pub async fn generate(
-        &self,
-        model: impl Into<ModelId>,
-        req: GenerateRequest,
-    ) -> Result<GenerateResponse, UniError> {
-        let req = req.model(model);
-        retry_call(self.retry, |_| self.provider.generate(&req)).await
-    }
-}
-
-impl<P: Provider + Embeddings> UniClient<P, WithoutDefaultModel> {
-    /// Embeddings with an explicit model.
-    ///
-    /// # Errors
-    ///
-    /// Errors from the provider's embeddings endpoint.
-    pub async fn embeddings(
-        &self,
-        model: impl Into<ModelId>,
-        req: EmbeddingsRequest,
-    ) -> Result<Vec<Embedding>, UniError> {
-        let req = req.model(model);
-        retry_call(self.retry, |_| self.provider.embeddings(&req)).await
+    pub async fn embeddings(&self, req: &EmbeddingsRequest) -> Result<Vec<Embedding>, UniError> {
+        let default = self.default_model();
+        retry_call(self.retry, |_| self.provider.embeddings(req, default)).await
     }
 }
 

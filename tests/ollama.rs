@@ -3,16 +3,18 @@
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use uni_llm_client::{
-    ChatRequest, EmbeddingsRequest, FinishReason, GenerateRequest,
-    Message, Ollama, OllamaBuilder, UniClient, Usage, UniEvent, WithDefaultModel,
+    ChatRequest, EmbeddingsRequest, FinishReason, GenerateRequest, Message, Ollama, OllamaBuilder,
+    UniClient, UniEvent, Usage,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-type Client = UniClient<Ollama, WithDefaultModel>;
+type Client = UniClient<Ollama>;
 
 fn client(server: &MockServer) -> Client {
-    OllamaBuilder::new().base_url(server.uri()).model("llama3.2")
+    OllamaBuilder::new()
+        .base_url(server.uri())
+        .model("llama3.2")
 }
 
 #[tokio::test]
@@ -32,7 +34,7 @@ async fn maps_chat_response() {
         .await;
 
     let response = client(&server)
-        .chat(ChatRequest::new(vec![Message::user("Weather?")]))
+        .chat(&ChatRequest::new(vec![Message::user("Weather?")]))
         .await
         .unwrap();
 
@@ -64,7 +66,7 @@ async fn streams_ndjson_lines() {
         .mount(&server)
         .await;
 
-    let mut stream = client(&server).chat_stream(ChatRequest::new(vec![Message::user("hi")]));
+    let mut stream = client(&server).chat_stream(&ChatRequest::new(vec![Message::user("hi")]));
     let mut events = Vec::new();
     while let Some(event) = stream.next().await {
         events.push(event.unwrap());
@@ -80,9 +82,15 @@ async fn streams_ndjson_lines() {
     assert_eq!(texts, "Hello");
     assert!(events.iter().any(|e| matches!(
         e,
-        UniEvent::Usage(Usage { input_tokens: 5, output_tokens: 2 })
+        UniEvent::Usage(Usage {
+            input_tokens: 5,
+            output_tokens: 2
+        })
     )));
-    assert!(matches!(events.last(), Some(UniEvent::Done(Some(FinishReason::Stop)))));
+    assert!(matches!(
+        events.last(),
+        Some(UniEvent::Done(Some(FinishReason::Stop)))
+    ));
 }
 
 #[tokio::test]
@@ -102,7 +110,7 @@ async fn generate_uses_generate_endpoint() {
         .await;
 
     let response = client(&server)
-        .generate(GenerateRequest::new("say hi"))
+        .generate(&GenerateRequest::new("say hi"))
         .await
         .unwrap();
     assert_eq!(response.content, "Generated text.");
@@ -125,7 +133,10 @@ async fn embeddings_use_embed_endpoint() {
         .await;
 
     let embeddings = client(&server)
-        .embeddings(EmbeddingsRequest::new(vec!["a".to_owned(), "b".to_owned()]))
+        .embeddings(&EmbeddingsRequest::new(vec![
+            "a".to_owned(),
+            "b".to_owned(),
+        ]))
         .await
         .unwrap();
 

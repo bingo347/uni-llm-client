@@ -12,9 +12,7 @@
 
 #![cfg(feature = "live-tests")]
 
-use uni_llm_client::{
-    ChatRequest, EmbeddingsRequest, GenerateRequest, Message,
-};
+use uni_llm_client::{ChatRequest, EmbeddingsRequest, GenerateRequest, Message};
 
 fn require_env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("missing environment variable {name}"))
@@ -28,9 +26,9 @@ fn question() -> ChatRequest {
 #[tokio::test]
 #[ignore = "live API call"]
 async fn live_openai_chat() {
-    let client = uni_llm_client::OpenAiBuilder::new(require_env("OPENAI_API_KEY"))
-        .model("gpt-4o-mini");
-    let response = client.chat(question()).await.unwrap();
+    let client =
+        uni_llm_client::OpenAiBuilder::new(require_env("OPENAI_API_KEY")).model("gpt-4o-mini");
+    let response = client.chat(&question()).await.unwrap();
     assert_ne!(response.text().trim(), "");
 }
 
@@ -38,9 +36,12 @@ async fn live_openai_chat() {
 #[tokio::test]
 #[ignore = "live API call"]
 async fn live_openai_models() {
-    let client = uni_llm_client::OpenAiBuilder::new(require_env("OPENAI_API_KEY"))
-        .model("gpt-4o-mini");
-    assert_ne!(client.models().await.unwrap(), [] as [uni_llm_client::ModelInfo; 0]);
+    let client =
+        uni_llm_client::OpenAiBuilder::new(require_env("OPENAI_API_KEY")).model("gpt-4o-mini");
+    assert_ne!(
+        client.models().await.unwrap(),
+        [] as [uni_llm_client::ModelInfo; 0]
+    );
 }
 
 #[cfg(feature = "anthropic")]
@@ -49,7 +50,7 @@ async fn live_openai_models() {
 async fn live_anthropic_chat() {
     let client = uni_llm_client::AnthropicBuilder::new(require_env("ANTHROPIC_API_KEY"))
         .model("claude-sonnet-4-5");
-    let response = client.chat(question()).await.unwrap();
+    let response = client.chat(&question()).await.unwrap();
     assert_ne!(response.text().trim(), "");
 }
 
@@ -57,9 +58,9 @@ async fn live_anthropic_chat() {
 #[tokio::test]
 #[ignore = "live API call"]
 async fn live_gemini_chat() {
-    let client = uni_llm_client::GeminiBuilder::new(require_env("GEMINI_API_KEY"))
-        .model("gemini-2.0-flash");
-    let response = client.chat(question()).await.unwrap();
+    let client =
+        uni_llm_client::GeminiBuilder::new(require_env("GEMINI_API_KEY")).model("gemini-2.0-flash");
+    let response = client.chat(&question()).await.unwrap();
     assert_ne!(response.text().trim(), "");
 }
 
@@ -70,7 +71,7 @@ async fn live_gemini_embeddings() {
     let client = uni_llm_client::GeminiBuilder::new(require_env("GEMINI_API_KEY"))
         .model("gemini-embedding-001");
     let embeddings = client
-        .embeddings(EmbeddingsRequest::new(vec!["hello".to_owned()]))
+        .embeddings(&EmbeddingsRequest::new(vec!["hello".to_owned()]))
         .await
         .unwrap();
     assert_ne!(embeddings[0].vector, [] as [f32; 0]);
@@ -82,7 +83,7 @@ async fn live_gemini_embeddings() {
 async fn live_deepseek_chat() {
     let client = uni_llm_client::DeepSeekBuilder::new(require_env("DEEPSEEK_API_KEY"))
         .model("deepseek-chat");
-    let response = client.chat(question()).await.unwrap();
+    let response = client.chat(&question()).await.unwrap();
     assert_ne!(response.text().trim(), "");
 }
 
@@ -93,7 +94,7 @@ async fn live_ollama_chat() {
     // Ollama runs locally; optional model override.
     let model = std::env::var("OLLAMA_MODEL").unwrap_or_else(|_| "llama3.2".to_owned());
     let client = uni_llm_client::OllamaBuilder::new().model(model);
-    let response = client.chat(question()).await.unwrap();
+    let response = client.chat(&question()).await.unwrap();
     assert_ne!(response.text().trim(), "");
 }
 
@@ -103,6 +104,9 @@ async fn live_ollama_chat() {
 async fn live_ollama_generate() {
     let model = std::env::var("OLLAMA_MODEL").unwrap_or_else(|_| "llama3.2".to_owned());
     let client = uni_llm_client::OllamaBuilder::new().model(model);
-    let response = client.generate(GenerateRequest::new("Say pong.")).await.unwrap();
+    let response = client
+        .generate(&GenerateRequest::new("Say pong."))
+        .await
+        .unwrap();
     assert_ne!(response.content.trim(), "");
 }

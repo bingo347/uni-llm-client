@@ -5,11 +5,10 @@ use crate::{
     Chat, ChatRequest, ChatResponse, ContentPart, Embedding, Embeddings, EmbeddingsRequest,
     FinishReason, Generate, GenerateRequest, GenerateResponse, ImageSource, Message, ModelId,
     ModelInfo, Models, Provider, Role, ToolCall, ToolCallDelta, ToolDefinition, UniClient,
-    UniError, UniEvent, UniStream, Usage, WithDefaultModel, WithoutDefaultModel,
+    UniError, UniEvent, UniStream, Usage,
     providers::{
-        TransportResult as _, check_status, decode_json, get_json, merge_extra, post_json,
-        require_model,
-        sse::ndjson_lines,
+        TransportResult as _, check_status, decode_json, get_json, insert_model, merge_extra,
+        post_json, resolve_model, sse::ndjson_lines,
     },
 };
 use async_stream::try_stream;
@@ -60,15 +59,19 @@ impl OllamaBuilder {
         self
     }
 
-    /// Builds the client without a default model.
+    /// Builds the client. Requests carry their own model; when one omits
+    /// it, the client default (if any) applies, otherwise the request is
+    /// sent without a model field and the server may apply its own default.
     #[must_use]
-    pub fn build(self) -> UniClient<Ollama, WithoutDefaultModel> {
+    pub fn build(self) -> UniClient<Ollama> {
         let retry = self.retry;
         UniClient::new(self.provider(), None, retry)
     }
 
-    /// Builds the client with a default model.
-    pub fn model(self, model: impl Into<ModelId>) -> UniClient<Ollama, WithDefaultModel> {
+    /// Builds the client with a default model applied to requests that
+    /// omit one.
+    #[must_use]
+    pub fn model(self, model: impl Into<ModelId>) -> UniClient<Ollama> {
         let retry = self.retry;
         UniClient::new(self.provider(), Some(model.into()), retry)
     }
@@ -151,8 +154,8 @@ fn messages_to_wire(messages: &[Message]) -> Vec<Value> {
                 ContentPart::ToolCall(call) => tool_calls.push(json!({
                     "function": {
                         "name": call.name,
-                        "arguments": call.arguments,
-                    },
+                        "arguments": call.arguments
+                    }
                 })),
                 ContentPart::ToolResult(_) => {}
             }
@@ -218,14 +221,13 @@ fn tools_to_wire(tools: &[ToolDefinition]) -> Value {
                     "function": {
                         "name": tool.name,
                         "description": tool.description,
-                        "parameters": tool.parameters,
-                    },
+                        "parameters": tool.parameters
+                    }
                 })
             })
             .collect(),
     )
 }
-
 
 // ---------------------------------------------------------------------------
 // Response mapping
@@ -325,13 +327,17 @@ fn parse_chat_value(value: Value) -> ChatResponse {
 // ---------------------------------------------------------------------------
 
 impl Chat for Ollama {
-    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, UniError> {
-        let model = require_model(Ollama::NAME, req.model.clone())?;
+    async fn chat(
+        &self,
+        req: &ChatRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<ChatResponse, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
         let mut body = json!({
-            "model": &*model,
             "messages": messages_to_wire(&req.messages),
-            "stream": false,
+            "stream": false
         });
+        insert_model(&mut body, model.as_deref());
         if !req.tools.is_empty() {
             body.as_object_mut()
                 .expect("object")
@@ -355,26 +361,27 @@ impl Chat for Ollama {
             &self.http,
             &self.url("/api/chat"),
             &body,
-            Some(model),
+            model.as_deref(),
         )
         .await?;
         Ok(parse_chat_value(value))
     }
 
-    fn chat_stream(&self, req: &ChatRequest) -> UniStream {
+    fn chat_stream(&self, req: &ChatRequest, default_model: Option<&ModelId>) -> UniStream {
         let url = self.url("/api/chat");
         let http = self.http.clone();
-        // The body is built inside the stream so that a missing model can be
-        // reported as a stream error instead of silently posting `"model": ""`.
+        let default_model = default_model.cloned();
+        // The stream is boxed and must outlive the call, so it owns a
+        // cloned request; the body is built inside the stream from it.
         let req = req.clone();
         let model = req.model.clone();
         Box::pin(try_stream! {
-            let model = require_model(Ollama::NAME, model)?;
+            let model = resolve_model(model.as_ref(), default_model.as_ref());
             let mut body = json!({
-                "model": &*model,
                 "messages": messages_to_wire(&req.messages),
-                "stream": true,
+                "stream": true
             });
+            insert_model(&mut body, model.as_deref());
             if !req.tools.is_empty() {
                 body.as_object_mut()
                     .expect("object")
@@ -394,7 +401,7 @@ impl Chat for Ollama {
             merge_extra(&mut body, &req.extra);
 
             let response = http.post(&url).json(&body).send().await.map_transport(Ollama::NAME)?;
-            let response = check_status(Ollama::NAME, response, Some(model)).await?;
+            let response = check_status(Ollama::NAME, response, model.as_deref()).await?;
             let mut lines = Box::pin(ndjson_lines(Ollama::NAME, response.bytes_stream()));
             while let Some(line) = lines.as_mut().next().await {
                 let line = line?;
@@ -419,13 +426,13 @@ impl Chat for Ollama {
                             let arguments = match function.get("arguments") {
                                 Some(Value::String(s)) => s.clone(),
                                 Some(other) => other.to_string(),
-                                None => String::new(),
+                                None => String::new()
                             };
                             yield UniEvent::ToolCallDelta(ToolCallDelta {
                                 index,
                                 id: call.get("id").and_then(Value::as_str).map(str::to_owned),
                                 name: function.get("name").and_then(Value::as_str).map(str::to_owned),
-                                arguments,
+                                arguments
                             });
                         }
                     }
@@ -446,13 +453,17 @@ impl Chat for Ollama {
 
 impl Generate for Ollama {
     /// Uses `/api/generate`.
-    async fn generate(&self, req: &GenerateRequest) -> Result<GenerateResponse, UniError> {
-        let model = require_model(Ollama::NAME, req.model.clone())?;
+    async fn generate(
+        &self,
+        req: &GenerateRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<GenerateResponse, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
         let mut body = json!({
-            "model": &*model,
             "prompt": req.prompt,
-            "stream": false,
+            "stream": false
         });
+        insert_model(&mut body, model.as_deref());
         if let Some(system) = &req.system {
             body.as_object_mut()
                 .expect("object")
@@ -500,11 +511,14 @@ impl Generate for Ollama {
             &self.http,
             &self.url("/api/generate"),
             &body,
-            Some(model),
+            model.as_deref(),
         )
         .await?;
         // /api/generate returns the text in `response`, not in `message`.
-        let text = value.get("response").and_then(Value::as_str).map(str::to_owned);
+        let text = value
+            .get("response")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let mut response = parse_chat_value(value);
         if let Some(text) = text {
             response.content = vec![ContentPart::Text(text)];
@@ -514,9 +528,14 @@ impl Generate for Ollama {
 }
 
 impl Embeddings for Ollama {
-    async fn embeddings(&self, req: &EmbeddingsRequest) -> Result<Vec<Embedding>, UniError> {
-        let model = require_model(Ollama::NAME, req.model.clone())?;
-        let mut body = json!({"model": &*model, "input": req.inputs});
+    async fn embeddings(
+        &self,
+        req: &EmbeddingsRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<Vec<Embedding>, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
+        let mut body = json!({"input": req.inputs});
+        insert_model(&mut body, model.as_deref());
         merge_extra(&mut body, &req.extra);
 
         let value = post_json(
@@ -524,7 +543,7 @@ impl Embeddings for Ollama {
             &self.http,
             &self.url("/api/embed"),
             &body,
-            Some(model),
+            model.as_deref(),
         )
         .await?;
         Ok(value
@@ -603,7 +622,7 @@ mod tests {
             "done": true,
             "done_reason": "stop",
             "prompt_eval_count": 3,
-            "eval_count": 2,
+            "eval_count": 2
         });
         let response = parse_chat_value(value);
         assert_eq!(response.text(), "hi");

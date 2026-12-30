@@ -126,8 +126,13 @@ mod tests {
 
     #[tokio::test]
     async fn joins_multiline_data() {
-        let chunks = vec![Ok::<_, reqwest::Error>(b"data: line1\ndata: line2\n\n".to_vec())];
-        let payloads: Vec<_> = sse_payloads("test", stream::iter(chunks)).try_collect().await.unwrap();
+        let chunks = vec![Ok::<_, reqwest::Error>(
+            b"data: line1\ndata: line2\n\n".to_vec(),
+        )];
+        let payloads: Vec<_> = sse_payloads("test", stream::iter(chunks))
+            .try_collect()
+            .await
+            .unwrap();
         assert_eq!(payloads, vec!["line1\nline2"]);
     }
 
@@ -135,9 +140,17 @@ mod tests {
     async fn flushes_final_event_without_blank_line() {
         // Two `data:` lines without a blank line between them form a single
         // multiline event, flushed at end of stream.
-        let chunks = vec![Ok::<_, reqwest::Error>(b"data: {\"a\":1}\ndata: {\"b\":2}\n".to_vec())];
-        let payloads: Vec<_> = sse_payloads("test", stream::iter(chunks)).try_collect().await.unwrap();
-        assert_eq!(payloads, vec![r#"{"a":1}"#.to_owned() + "\n" + r#"{"b":2}"#].as_slice());
+        let chunks = vec![Ok::<_, reqwest::Error>(
+            b"data: {\"a\":1}\ndata: {\"b\":2}\n".to_vec(),
+        )];
+        let payloads: Vec<_> = sse_payloads("test", stream::iter(chunks))
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(
+            payloads,
+            vec![r#"{"a":1}"#.to_owned() + "\n" + r#"{"b":2}"#].as_slice()
+        );
     }
 
     #[tokio::test]
@@ -148,7 +161,10 @@ mod tests {
             Ok::<_, reqwest::Error>(full[..7].to_vec()),
             Ok(full[7..].to_vec()),
         ];
-        let payloads: Vec<_> = sse_payloads("test", stream::iter(chunks)).try_collect().await.unwrap();
+        let payloads: Vec<_> = sse_payloads("test", stream::iter(chunks))
+            .try_collect()
+            .await
+            .unwrap();
         assert_eq!(payloads, vec!["щёлк"]);
     }
 
@@ -158,14 +174,20 @@ mod tests {
             Ok::<_, reqwest::Error>(b"{\"a\":1}\n{\"a\":2}\n".to_vec()),
             Ok(b"{\"a\":3}\n".to_vec()),
         ];
-        let lines: Vec<_> = ndjson_lines("test", stream::iter(chunks)).try_collect().await.unwrap();
+        let lines: Vec<_> = ndjson_lines("test", stream::iter(chunks))
+            .try_collect()
+            .await
+            .unwrap();
         assert_eq!(lines, vec![r#"{"a":1}"#, r#"{"a":2}"#, r#"{"a":3}"#]);
     }
 
     #[tokio::test]
     async fn ndjson_flushes_final_line_without_newline() {
         let chunks = vec![Ok::<_, reqwest::Error>(b"{\"a\":1}\n{\"a\":2}".to_vec())];
-        let lines: Vec<_> = ndjson_lines("test", stream::iter(chunks)).try_collect().await.unwrap();
+        let lines: Vec<_> = ndjson_lines("test", stream::iter(chunks))
+            .try_collect()
+            .await
+            .unwrap();
         assert_eq!(lines, vec![r#"{"a":1}"#, r#"{"a":2}"#]);
     }
 }

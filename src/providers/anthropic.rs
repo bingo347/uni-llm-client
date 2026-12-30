@@ -9,9 +9,9 @@ use crate::{
     Chat, ChatRequest, ChatResponse, ContentPart, FinishReason, Generate, GenerateRequest,
     GenerateResponse, ImageSource, Message, ModelId, ModelInfo, Models, Provider, Role, ToolCall,
     ToolCallDelta, ToolDefinition, UniClient, UniError, UniEvent, UniStream, Usage,
-    WithDefaultModel, WithoutDefaultModel,
     providers::{
-        TransportResult as _, check_status, merge_extra, require_model, sse::sse_payloads,
+        TransportResult as _, check_status, insert_model, merge_extra, resolve_model,
+        sse::sse_payloads,
     },
 };
 use async_stream::try_stream;
@@ -66,15 +66,19 @@ impl AnthropicBuilder {
         self
     }
 
-    /// Builds the client without a default model.
+    /// Builds the client. Requests carry their own model; when one omits
+    /// it, the client default (if any) applies, otherwise the request is
+    /// sent without a model field and the server may apply its own default.
     #[must_use]
-    pub fn build(self) -> UniClient<Anthropic, WithoutDefaultModel> {
+    pub fn build(self) -> UniClient<Anthropic> {
         let retry = self.retry;
         UniClient::new(self.provider(), None, retry)
     }
 
-    /// Builds the client with a default model.
-    pub fn model(self, model: impl Into<ModelId>) -> UniClient<Anthropic, WithDefaultModel> {
+    /// Builds the client with a default model applied to requests that
+    /// omit one.
+    #[must_use]
+    pub fn model(self, model: impl Into<ModelId>) -> UniClient<Anthropic> {
         let retry = self.retry;
         UniClient::new(self.provider(), Some(model.into()), retry)
     }
@@ -110,7 +114,7 @@ fn image_source_to_wire(source: &ImageSource) -> Value {
         ImageSource::Base64 { media_type, data } => json!({
             "type": "base64",
             "media_type": media_type,
-            "data": data,
+            "data": data
         }),
         ImageSource::Url(url) => json!({"type": "url", "url": url}),
     }
@@ -122,7 +126,7 @@ fn content_part_to_wire(part: &ContentPart) -> Option<Value> {
         ContentPart::Text(_) => None,
         ContentPart::Image(source) => Some(json!({
             "type": "image",
-            "source": image_source_to_wire(source),
+            "source": image_source_to_wire(source)
         })),
         ContentPart::ToolCall(_) | ContentPart::ToolResult(_) => {
             // Tool blocks are emitted by the message mapper, not here.
@@ -164,7 +168,7 @@ fn messages_to_wire(messages: &[Message]) -> (Option<String>, Vec<Value>) {
                             "type": "tool_use",
                             "id": call.id,
                             "name": call.name,
-                            "input": call.arguments,
+                            "input": call.arguments
                         })),
                         other => {
                             if let Some(block) = content_part_to_wire(other) {
@@ -195,7 +199,7 @@ fn messages_to_wire(messages: &[Message]) -> (Option<String>, Vec<Value>) {
                             Some(json!({
                                 "type": "tool_result",
                                 "tool_use_id": result.call_id,
-                                "content": text,
+                                "content": text
                             }))
                         } else {
                             None
@@ -222,21 +226,20 @@ fn tools_to_wire(tools: &[ToolDefinition]) -> Value {
                 json!({
                     "name": tool.name,
                     "description": tool.description,
-                    "input_schema": tool.parameters,
+                    "input_schema": tool.parameters
                 })
             })
             .collect(),
     )
 }
 
-
-fn build_body(req: &ChatRequest, model: &str, stream: bool) -> Value {
+fn build_body(req: &ChatRequest, model: Option<&str>, stream: bool) -> Value {
     let (system, messages) = messages_to_wire(&req.messages);
     let mut body = json!({
-        "model": model,
         "messages": messages,
-        "max_tokens": req.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+        "max_tokens": req.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS)
     });
+    insert_model(&mut body, model);
     let map = body.as_object_mut().expect("json object");
     if let Some(system) = system {
         map.insert("system".to_owned(), json!(system));
@@ -459,16 +462,20 @@ fn parse_stream_event(
 // ---------------------------------------------------------------------------
 
 impl Chat for Anthropic {
-    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, UniError> {
-        let model = require_model(Anthropic::NAME, req.model.clone())?;
-        let body = build_body(req, &model, false);
+    async fn chat(
+        &self,
+        req: &ChatRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<ChatResponse, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
+        let body = build_body(req, model.as_deref(), false);
         let response = self
             .request(&self.url("/v1/messages"))
             .json(&body)
             .send()
             .await
             .map_transport(Anthropic::NAME)?;
-        let response = check_status(Anthropic::NAME, response, Some(model)).await?;
+        let response = check_status(Anthropic::NAME, response, model.as_deref()).await?;
         let value: Value = response.json().await.map_err(|e| UniError::Decode {
             provider: Anthropic::NAME,
             message: e.to_string(),
@@ -476,24 +483,25 @@ impl Chat for Anthropic {
         parse_message_response(value)
     }
 
-    fn chat_stream(&self, req: &ChatRequest) -> UniStream {
+    fn chat_stream(&self, req: &ChatRequest, default_model: Option<&ModelId>) -> UniStream {
         let url = self.url("/v1/messages");
         let http = self.http.clone();
         let api_key = self.api_key.clone();
-        // The body is built inside the stream so that a missing model can be
-        // reported as a stream error instead of silently posting `"model": ""`.
+        let default_model = default_model.cloned();
+        // The stream is boxed and must outlive the call, so it owns a
+        // cloned request; the body is built inside the stream from it.
         let req = req.clone();
         let model = req.model.clone();
         Box::pin(try_stream! {
-            let model = require_model(Anthropic::NAME, model)?;
-            let body = build_body(&req, &model, true);
+            let model = resolve_model(model.as_ref(), default_model.as_ref());
+            let body = build_body(&req, model.as_deref(), true);
             let response = http
                 .post(&url)
                 .header("x-api-key", &api_key)
                 .header("anthropic-version", ANTHROPIC_VERSION)
                 .json(&body)
                 .send().await.map_transport(Anthropic::NAME)?;
-            let response = check_status(Anthropic::NAME, response, Some(model)).await?;
+            let response = check_status(Anthropic::NAME, response, model.as_deref()).await?;
             let mut finish: Option<FinishReason> = None;
             let mut usage = StreamUsage::default();
             let mut payloads = Box::pin(sse_payloads(Anthropic::NAME, response.bytes_stream()));
@@ -514,7 +522,7 @@ impl Chat for Anthropic {
                         .unwrap_or("unknown stream error");
                     return Err(UniError::Decode {
                         provider: Anthropic::NAME,
-                        message: format!("stream error: {message}"),
+                        message: format!("stream error: {message}")
                     })?;
                 }
                 for event in parse_stream_event(&value, &mut finish, &mut usage) {
@@ -531,15 +539,19 @@ impl Chat for Anthropic {
 
 impl Generate for Anthropic {
     /// Anthropic has no generate endpoint; a single user message is used.
-    async fn generate(&self, req: &GenerateRequest) -> Result<GenerateResponse, UniError> {
-        let model = require_model(Anthropic::NAME, req.model.clone())?;
+    async fn generate(
+        &self,
+        req: &GenerateRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<GenerateResponse, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
         let mut messages = Vec::new();
         if let Some(system) = &req.system {
             messages.push(Message::system(system.clone()));
         }
         messages.push(Message::user(req.prompt.clone()));
         let chat_req = ChatRequest {
-            model: Some(model),
+            model,
             messages,
             tools: Vec::new(),
             json_schema: req.json_schema.clone(),
@@ -549,7 +561,8 @@ impl Generate for Anthropic {
             max_context: req.max_context,
             extra: req.extra.clone(),
         };
-        self.chat(&chat_req)
+        // The chat request already carries the resolved model.
+        self.chat(&chat_req, None)
             .await
             .map(GenerateResponse::from_chat_response)
     }

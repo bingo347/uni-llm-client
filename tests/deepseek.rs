@@ -3,16 +3,17 @@
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use uni_llm_client::{
-    ChatRequest, DeepSeek, DeepSeekBuilder, FinishReason, Message, UniClient,
-    UniError, UniEvent, WithDefaultModel,
+    ChatRequest, DeepSeek, DeepSeekBuilder, FinishReason, Message, UniClient, UniError, UniEvent,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-type Client = UniClient<DeepSeek, WithDefaultModel>;
+type Client = UniClient<DeepSeek>;
 
 fn client(server: &MockServer) -> Client {
-    DeepSeekBuilder::new("sk-ds-test").base_url(server.uri()).model("deepseek-chat")
+    DeepSeekBuilder::new("sk-ds-test")
+        .base_url(server.uri())
+        .model("deepseek-chat")
 }
 
 fn sse(body: &str) -> ResponseTemplate {
@@ -44,7 +45,7 @@ async fn maps_chat_response_with_reasoning() {
         .await;
 
     let response = client(&server)
-        .chat(ChatRequest::new(vec![Message::user("Why?")]))
+        .chat(&ChatRequest::new(vec![Message::user("Why?")]))
         .await
         .unwrap();
 
@@ -73,7 +74,7 @@ async fn maps_rate_limit_error() {
         .await;
 
     let error = client(&server)
-        .chat(ChatRequest::new(vec![Message::user("hi")]))
+        .chat(&ChatRequest::new(vec![Message::user("hi")]))
         .await
         .unwrap_err();
     assert!(matches!(error, UniError::RateLimited { .. }));
@@ -94,7 +95,7 @@ async fn streams_chat_deltas() {
         .mount(&server)
         .await;
 
-    let mut stream = client(&server).chat_stream(ChatRequest::new(vec![Message::user("hi")]));
+    let mut stream = client(&server).chat_stream(&ChatRequest::new(vec![Message::user("hi")]));
     let mut events = Vec::new();
     while let Some(event) = stream.next().await {
         events.push(event.unwrap());

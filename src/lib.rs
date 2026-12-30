@@ -14,23 +14,24 @@
 //! # async fn run() -> Result<(), uni_llm_client::UniError> {
 //! let client = OpenAiBuilder::new("sk-...").model("gpt-4o");
 //! let response = client
-//!     .chat(ChatRequest::new(vec![Message::user("Hello!")]))
+//!     .chat(&ChatRequest::new(vec![Message::user("Hello!")]))
 //!     .await?;
 //! println!("{}", response.text());
 //! # Ok(())
 //! # }
 //! ```
 //!
-//! Without a default model the client stays in its [`WithoutDefaultModel`] variant
-//! and every call takes the model explicitly:
+//! The model normally lives in the request; the client default only fills in
+//! requests that omit one. Without any model the request is sent as-is and
+//! the server may apply its own default:
 //!
 //! ```no_run
-//! use uni_llm_client::{ChatRequest, Message, OllamaBuilder, WithoutDefaultModel};
+//! use uni_llm_client::{ChatRequest, Message, OllamaBuilder};
 //!
 //! # async fn run() -> Result<(), uni_llm_client::UniError> {
-//! let client: uni_llm_client::UniClient<_, WithoutDefaultModel> = OllamaBuilder::new().build();
+//! let client = OllamaBuilder::new().build();
 //! let response = client
-//!     .chat("llama3.2", ChatRequest::new(vec![Message::user("Hi")]))
+//!     .chat(&ChatRequest::new(vec![Message::user("Hi")]).model("llama3.2"))
 //!     .await?;
 //! println!("{}", response.text());
 //! # Ok(())
@@ -86,7 +87,7 @@ pub use self::{
         ModelInfo, Models, Role, ToolCall, ToolCallDelta, ToolDefinition, ToolResult, UniEvent,
         UniStream, Usage,
     },
-    client::{UniClient, WithDefaultModel, WithoutDefaultModel},
+    client::UniClient,
     error::UniError,
     providers::Provider,
 };
@@ -94,8 +95,9 @@ pub use self::{
 #[cfg(feature = "anthropic")]
 /// A [`UniClient`] pre-bound to the [`Anthropic`] provider.
 ///
-/// The generic parameter `M` controls whether the client carries a default
-/// model ([`WithDefaultModel`]) or requires it per-request ([`WithoutDefaultModel`]).
+/// Requests carry their own model; when one omits it, the client default
+/// (set via the builder's `.model(...)`) applies, otherwise the request is
+/// sent without a model field and the server may apply its own default.
 ///
 /// # Example
 ///
@@ -106,13 +108,14 @@ pub use self::{
 ///     .model("claude-sonnet-4-5")
 ///     .build();
 /// ```
-pub type AnthropicClient<M = WithoutDefaultModel> = UniClient<Anthropic, M>;
+pub type AnthropicClient = UniClient<Anthropic>;
 
 #[cfg(feature = "deepseek")]
 /// A [`UniClient`] pre-bound to the [`DeepSeek`] provider.
 ///
-/// The generic parameter `M` controls whether the client carries a default
-/// model ([`WithDefaultModel`]) or requires it per-request ([`WithoutDefaultModel`]).
+/// Requests carry their own model; when one omits it, the client default
+/// (set via the builder's `.model(...)`) applies, otherwise the request is
+/// sent without a model field and the server may apply its own default.
 ///
 /// # Example
 ///
@@ -123,13 +126,14 @@ pub type AnthropicClient<M = WithoutDefaultModel> = UniClient<Anthropic, M>;
 ///     .model("deepseek-chat")
 ///     .build();
 /// ```
-pub type DeepSeekClient<M = WithoutDefaultModel> = UniClient<DeepSeek, M>;
+pub type DeepSeekClient = UniClient<DeepSeek>;
 
 #[cfg(feature = "gemini")]
 /// A [`UniClient`] pre-bound to the [`Gemini`] provider.
 ///
-/// The generic parameter `M` controls whether the client carries a default
-/// model ([`WithDefaultModel`]) or requires it per-request ([`WithoutDefaultModel`]).
+/// Requests carry their own model; when one omits it, the client default
+/// (set via the builder's `.model(...)`) applies, otherwise the request is
+/// sent without a model field and the server may apply its own default.
 ///
 /// # Example
 ///
@@ -140,13 +144,14 @@ pub type DeepSeekClient<M = WithoutDefaultModel> = UniClient<DeepSeek, M>;
 ///     .model("gemini-2.5-flash")
 ///     .build();
 /// ```
-pub type GeminiClient<M = WithoutDefaultModel> = UniClient<Gemini, M>;
+pub type GeminiClient = UniClient<Gemini>;
 
 #[cfg(feature = "ollama")]
 /// A [`UniClient`] pre-bound to the [`Ollama`] provider.
 ///
-/// The generic parameter `M` controls whether the client carries a default
-/// model ([`WithDefaultModel`]) or requires it per-request ([`WithoutDefaultModel`]).
+/// Requests carry their own model; when one omits it, the client default
+/// (set via the builder's `.model(...)`) applies, otherwise the request is
+/// sent without a model field and the server may apply its own default.
 ///
 /// # Example
 ///
@@ -157,13 +162,14 @@ pub type GeminiClient<M = WithoutDefaultModel> = UniClient<Gemini, M>;
 ///     .model("llama3.2")
 ///     .build();
 /// ```
-pub type OllamaClient<M = WithoutDefaultModel> = UniClient<Ollama, M>;
+pub type OllamaClient = UniClient<Ollama>;
 
 #[cfg(feature = "openai")]
 /// A [`UniClient`] pre-bound to the [`OpenAi`] provider.
 ///
-/// The generic parameter `M` controls whether the client carries a default
-/// model ([`WithDefaultModel`]) or requires it per-request ([`WithoutDefaultModel`]).
+/// Requests carry their own model; when one omits it, the client default
+/// (set via the builder's `.model(...)`) applies, otherwise the request is
+/// sent without a model field and the server may apply its own default.
 ///
 /// # Example
 ///
@@ -174,4 +180,4 @@ pub type OllamaClient<M = WithoutDefaultModel> = UniClient<Ollama, M>;
 ///     .model("gpt-4o")
 ///     .build();
 /// ```
-pub type OpenAiClient<M = WithoutDefaultModel> = UniClient<OpenAi, M>;
+pub type OpenAiClient = UniClient<OpenAi>;

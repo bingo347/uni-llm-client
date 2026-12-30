@@ -4,10 +4,10 @@ use crate::{
     Chat, ChatRequest, ChatResponse, ContentPart, Embedding, Embeddings, EmbeddingsRequest,
     FinishReason, Generate, GenerateRequest, GenerateResponse, ImageSource, Message, ModelId,
     ModelInfo, Models, Provider, Role, ToolCall, ToolCallDelta, ToolDefinition, UniClient,
-    UniError, UniEvent, UniStream, Usage, WithDefaultModel, WithoutDefaultModel,
+    UniError, UniEvent, UniStream, Usage,
     providers::{
-        TransportResult as _, check_status, get_json, merge_extra, post_json, require_model,
-        sse::sse_payloads,
+        TransportResult as _, check_status, get_json, insert_model, merge_extra, post_json,
+        resolve_model, sse::sse_payloads,
     },
 };
 use async_stream::try_stream;
@@ -60,15 +60,19 @@ impl OpenAiBuilder {
         self
     }
 
-    /// Builds the client without a default model.
+    /// Builds the client. Requests carry their own model; when one omits
+    /// it, the client default (if any) applies, otherwise the request is
+    /// sent without a model field and the server may apply its own default.
     #[must_use]
-    pub fn build(self) -> UniClient<OpenAi, WithoutDefaultModel> {
+    pub fn build(self) -> UniClient<OpenAi> {
         let retry = self.retry;
         UniClient::new(self.provider(), None, retry)
     }
 
-    /// Builds the client with a default model.
-    pub fn model(self, model: impl Into<ModelId>) -> UniClient<OpenAi, WithDefaultModel> {
+    /// Builds the client with a default model applied to requests that
+    /// omit one.
+    #[must_use]
+    pub fn model(self, model: impl Into<ModelId>) -> UniClient<OpenAi> {
         let retry = self.retry;
         UniClient::new(self.provider(), Some(model.into()), retry)
     }
@@ -119,7 +123,7 @@ fn content_part_to_wire(part: &ContentPart) -> Option<Value> {
         ContentPart::Text(text) => Some(json!({"type": "text", "text": text})),
         ContentPart::Image(source) => Some(json!({
             "type": "image_url",
-            "image_url": {"url": image_url(source)},
+            "image_url": {"url": image_url(source)}
         })),
         ContentPart::ToolCall(_) | ContentPart::ToolResult(_) => None,
     }
@@ -145,7 +149,7 @@ pub(crate) fn messages_to_wire(messages: &[Message]) -> Vec<Value> {
                     Some(json!({
                         "id": call.id,
                         "type": "function",
-                        "function": {"name": call.name, "arguments": call.arguments.to_string()},
+                        "function": {"name": call.name, "arguments": call.arguments.to_string()}
                     }))
                 } else {
                     None
@@ -173,7 +177,7 @@ pub(crate) fn messages_to_wire(messages: &[Message]) -> Vec<Value> {
                         Value::Null
                     } else {
                         Value::Array(content)
-                    },
+                    }
                 });
                 let map = object.as_object_mut().expect("json object");
                 map.extend(message.extra.clone());
@@ -205,7 +209,7 @@ pub(crate) fn messages_to_wire(messages: &[Message]) -> Vec<Value> {
                         out.push(json!({
                             "role": "tool",
                             "tool_call_id": result.call_id,
-                            "content": text,
+                            "content": text
                         }));
                     }
                 }
@@ -225,8 +229,8 @@ pub(crate) fn tools_to_wire(tools: &[ToolDefinition]) -> Value {
                     "function": {
                         "name": tool.name,
                         "description": tool.description,
-                        "parameters": tool.parameters,
-                    },
+                        "parameters": tool.parameters
+                    }
                 })
             })
             .collect(),
@@ -416,13 +420,17 @@ pub(crate) fn parse_stream_payload(
 // ---------------------------------------------------------------------------
 
 impl Chat for OpenAi {
-    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, UniError> {
-        let model = require_model(OpenAi::NAME, req.model.clone())?;
+    async fn chat(
+        &self,
+        req: &ChatRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<ChatResponse, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
         let mut body = json!({
-            "model": &*model,
             "messages": messages_to_wire(&req.messages),
-            "stream": false,
+            "stream": false
         });
+        insert_model(&mut body, model.as_deref());
         if !req.tools.is_empty() {
             insert_if_absent(&mut body, "tools", tools_to_wire(&req.tools));
         }
@@ -449,28 +457,29 @@ impl Chat for OpenAi {
             &self.http,
             &self.url("/chat/completions"),
             &body,
-            Some(model),
+            model.as_deref(),
         )
         .await?;
         parse_chat_response(value)
     }
 
-    fn chat_stream(&self, req: &ChatRequest) -> UniStream {
+    fn chat_stream(&self, req: &ChatRequest, default_model: Option<&ModelId>) -> UniStream {
         let http = self.http.clone();
         let api_key = self.api_key.clone();
         let url = self.url("/chat/completions");
-        // The body is built inside the stream so that a missing model can be
-        // reported as a stream error instead of silently posting `"model": ""`.
+        let default_model = default_model.cloned();
+        // The stream is boxed and must outlive the call, so it owns a
+        // cloned request; the body is built inside the stream from it.
         let req = req.clone();
         let model = req.model.clone();
         Box::pin(try_stream! {
-            let model = require_model(OpenAi::NAME, model)?;
+            let model = resolve_model(model.as_ref(), default_model.as_ref());
             let mut body = json!({
-                "model": &*model,
                 "messages": messages_to_wire(&req.messages),
                 "stream": true,
-                "stream_options": {"include_usage": true},
+                "stream_options": {"include_usage": true}
             });
+            insert_model(&mut body, model.as_deref());
             if !req.tools.is_empty() {
                 insert_if_absent(&mut body, "tools", tools_to_wire(&req.tools));
             }
@@ -478,7 +487,7 @@ impl Chat for OpenAi {
                 insert_if_absent(
                     &mut body,
                     "response_format",
-                    json!({"type": "json_schema", "json_schema": {"name": "response", "strict": true, "schema": schema}}),
+                    json!({"type": "json_schema", "json_schema": {"name": "response", "strict": true, "schema": schema}})
                 );
             }
             if let Some(temperature) = req.temperature {
@@ -493,7 +502,7 @@ impl Chat for OpenAi {
             merge_extra(&mut body, &req.extra);
 
             let response = http.post(&url).bearer_auth(&api_key).json(&body).send().await.map_transport(OpenAi::NAME)?;
-            let response = check_status(OpenAi::NAME, response, Some(model)).await?;
+            let response = check_status(OpenAi::NAME, response, model.as_deref()).await?;
             let mut finish: Option<FinishReason> = None;
             let mut payloads = Box::pin(sse_payloads(OpenAi::NAME, response.bytes_stream()));
             while let Some(payload) = payloads.as_mut().next().await {
@@ -512,12 +521,16 @@ impl Chat for OpenAi {
 
 impl Generate for OpenAi {
     /// Uses the Responses API (`POST /responses`).
-    async fn generate(&self, req: &GenerateRequest) -> Result<GenerateResponse, UniError> {
-        let model = require_model(OpenAi::NAME, req.model.clone())?;
+    async fn generate(
+        &self,
+        req: &GenerateRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<GenerateResponse, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
         let mut body = json!({
-            "model": &*model,
-            "input": req.prompt,
+            "input": req.prompt
         });
+        insert_model(&mut body, model.as_deref());
         if let Some(system) = &req.system {
             insert_if_absent(&mut body, "instructions", json!(system));
         }
@@ -544,7 +557,7 @@ impl Generate for OpenAi {
             &self.http,
             &self.url("/responses"),
             &body,
-            Some(model),
+            model.as_deref(),
         )
         .await?;
         Ok(parse_responses(value))
@@ -637,10 +650,15 @@ fn parse_responses(value: Value) -> GenerateResponse {
 }
 
 impl Embeddings for OpenAi {
-    async fn embeddings(&self, req: &EmbeddingsRequest) -> Result<Vec<Embedding>, UniError> {
-        let model = require_model(OpenAi::NAME, req.model.clone())?;
+    async fn embeddings(
+        &self,
+        req: &EmbeddingsRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<Vec<Embedding>, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
         let inputs: Vec<&str> = req.inputs.iter().map(String::as_str).collect();
-        let mut body = json!({"model": &*model, "input": inputs});
+        let mut body = json!({"input": inputs});
+        insert_model(&mut body, model.as_deref());
         merge_extra(&mut body, &req.extra);
 
         let value = post_json(
@@ -648,7 +666,7 @@ impl Embeddings for OpenAi {
             &self.http,
             &self.url("/embeddings"),
             &body,
-            Some(model),
+            model.as_deref(),
         )
         .await?;
         let mut items: Vec<Embedding> = value

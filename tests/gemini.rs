@@ -3,16 +3,18 @@
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use uni_llm_client::{
-    ChatRequest, ContentPart, EmbeddingsRequest, FinishReason, Gemini, GeminiBuilder,
-    Message, ToolCall, UniClient, Usage, UniError, UniEvent, WithDefaultModel,
+    ChatRequest, ContentPart, EmbeddingsRequest, FinishReason, Gemini, GeminiBuilder, Message,
+    ToolCall, UniClient, UniError, UniEvent, Usage,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-type Client = UniClient<Gemini, WithDefaultModel>;
+type Client = UniClient<Gemini>;
 
 fn client(server: &MockServer) -> Client {
-    GeminiBuilder::new("goog-test").base_url(format!("{}/v1beta", server.uri())).model("gemini-2.0-flash")
+    GeminiBuilder::new("goog-test")
+        .base_url(format!("{}/v1beta", server.uri()))
+        .model("gemini-2.0-flash")
 }
 
 fn sse(body: &str) -> ResponseTemplate {
@@ -40,7 +42,7 @@ async fn maps_generate_content_response() {
         .await;
 
     let response = client(&server)
-        .chat(ChatRequest::new(vec![Message::user("Weather?")]))
+        .chat(&ChatRequest::new(vec![Message::user("Weather?")]))
         .await
         .unwrap();
 
@@ -63,11 +65,8 @@ async fn sends_contents_and_api_key() {
         .mount(&server)
         .await;
 
-    let request = ChatRequest::new(vec![
-        Message::system("be nice"),
-        Message::user("Weather?"),
-    ]);
-    client(&server).chat(request).await.unwrap();
+    let request = ChatRequest::new(vec![Message::system("be nice"), Message::user("Weather?")]);
+    client(&server).chat(&request).await.unwrap();
 
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests[0].headers["x-goog-api-key"], "goog-test");
@@ -105,7 +104,7 @@ async fn maps_function_calls_and_results() {
         Message::tool_result("fc_1", "sunny"),
     ];
     let response = client(&server)
-        .chat(ChatRequest::new(messages))
+        .chat(&ChatRequest::new(messages))
         .await
         .unwrap();
 
@@ -136,7 +135,7 @@ async fn maps_api_error() {
         .await;
 
     let error = client(&server)
-        .chat(ChatRequest::new(vec![Message::user("hi")]))
+        .chat(&ChatRequest::new(vec![Message::user("hi")]))
         .await
         .unwrap_err();
     assert!(matches!(error, UniError::ModelNotFound { .. }));
@@ -151,13 +150,15 @@ async fn streams_parts_with_usage() {
         "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"llo\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":2}}\n\n"
     );
     Mock::given(method("POST"))
-        .and(path("/v1beta/models/gemini-2.0-flash:streamGenerateContent"))
+        .and(path(
+            "/v1beta/models/gemini-2.0-flash:streamGenerateContent",
+        ))
         .and(wiremock::matchers::query_param("alt", "sse"))
         .respond_with(sse(body))
         .mount(&server)
         .await;
 
-    let mut stream = client(&server).chat_stream(ChatRequest::new(vec![Message::user("hi")]));
+    let mut stream = client(&server).chat_stream(&ChatRequest::new(vec![Message::user("hi")]));
     let mut events = Vec::new();
     while let Some(event) = stream.next().await {
         events.push(event.unwrap());
@@ -173,16 +174,24 @@ async fn streams_parts_with_usage() {
     assert_eq!(texts, "Hello");
     assert!(events.iter().any(|e| matches!(
         e,
-        UniEvent::Usage(Usage { input_tokens: 4, output_tokens: 2 })
+        UniEvent::Usage(Usage {
+            input_tokens: 4,
+            output_tokens: 2
+        })
     )));
-    assert!(matches!(events.last(), Some(UniEvent::Done(Some(FinishReason::Stop)))));
+    assert!(matches!(
+        events.last(),
+        Some(UniEvent::Done(Some(FinishReason::Stop)))
+    ));
 }
 
 #[tokio::test]
 async fn embeddings_use_batch_endpoint() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/v1beta/models/gemini-embedding-001:batchEmbedContents"))
+        .and(path(
+            "/v1beta/models/gemini-embedding-001:batchEmbedContents",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "embeddings": [{"values": [0.1, 0.2]}, {"values": [0.3, 0.4]}]
         })))
@@ -190,7 +199,10 @@ async fn embeddings_use_batch_endpoint() {
         .await;
 
     let embeddings = client_with_model(&server, "gemini-embedding-001")
-        .embeddings(EmbeddingsRequest::new(vec!["a".to_owned(), "b".to_owned()]))
+        .embeddings(&EmbeddingsRequest::new(vec![
+            "a".to_owned(),
+            "b".to_owned(),
+        ]))
         .await
         .unwrap();
 
@@ -198,8 +210,10 @@ async fn embeddings_use_batch_endpoint() {
     assert_eq!(embeddings[1].index, 1);
 }
 
-fn client_with_model(server: &MockServer, model: &str) -> UniClient<Gemini, WithDefaultModel> {
-    GeminiBuilder::new("goog-test").base_url(format!("{}/v1beta", server.uri())).model(model)
+fn client_with_model(server: &MockServer, model: &str) -> UniClient<Gemini> {
+    GeminiBuilder::new("goog-test")
+        .base_url(format!("{}/v1beta", server.uri()))
+        .model(model)
 }
 
 #[tokio::test]

@@ -9,9 +9,12 @@ use serde_json::{Map, Value};
 /// Simple one-prompt generation.
 pub trait Generate: Send + Sync {
     /// Sends a generation request and awaits the full response.
+    ///
+    /// `default_model` is applied when the request carries no model.
     fn generate(
         &self,
         req: &GenerateRequest,
+        default_model: Option<&ModelId>,
     ) -> impl Future<Output = Result<GenerateResponse, UniError>> + Send;
 }
 
@@ -131,14 +134,6 @@ impl GenerateRequest {
     #[must_use]
     pub fn extra(mut self, key: impl Into<String>, value: Value) -> Self {
         self.extra.insert(key.into(), value);
-        self
-    }
-
-    /// Applies the default model when the request has none.
-    pub(crate) fn with_default_model(mut self, default: Option<&str>) -> Self {
-        if self.model.is_none() {
-            self.model = default.map(Into::into);
-        }
         self
     }
 }

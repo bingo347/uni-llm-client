@@ -4,12 +4,12 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use uni_llm_client::{
     ChatRequest, EmbeddingsRequest, FinishReason, GenerateRequest, Message, OpenAi, OpenAiBuilder,
-    ToolDefinition, UniClient, UniError, UniEvent, Usage, WithDefaultModel,
+    ToolDefinition, UniClient, UniError, UniEvent, Usage,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-type Client = UniClient<OpenAi, WithDefaultModel>;
+type Client = UniClient<OpenAi>;
 
 fn client(server: &MockServer) -> Client {
     OpenAiBuilder::new("sk-test")
@@ -46,7 +46,7 @@ async fn maps_chat_response() {
         .await;
 
     let response = client(&server)
-        .chat(ChatRequest::new(vec![Message::user("Weather?")]))
+        .chat(&ChatRequest::new(vec![Message::user("Weather?")]))
         .await
         .unwrap();
 
@@ -75,7 +75,7 @@ async fn sends_expected_request_body() {
             "weather",
             json!({"type": "object", "properties": {"city": {"type": "string"}}}),
         ));
-    client(&server).chat(request).await.unwrap();
+    client(&server).chat(&request).await.unwrap();
 
     let requests = server.received_requests().await.unwrap();
     let body = requests[0].body_json::<Value>().unwrap();
@@ -112,7 +112,7 @@ async fn maps_tool_calls_in_response() {
         .await;
 
     let response = client(&server)
-        .chat(ChatRequest::new(vec![Message::user("Weather?")]))
+        .chat(&ChatRequest::new(vec![Message::user("Weather?")]))
         .await
         .unwrap();
 
@@ -136,7 +136,7 @@ async fn maps_missing_model_error() {
         .await;
 
     let error = client(&server)
-        .chat(ChatRequest::new(vec![Message::user("hi")]))
+        .chat(&ChatRequest::new(vec![Message::user("hi")]))
         .await
         .unwrap_err();
 
@@ -159,7 +159,7 @@ async fn streams_chat_with_usage_and_done() {
         .mount(&server)
         .await;
 
-    let mut stream = client(&server).chat_stream(ChatRequest::new(vec![Message::user("hi")]));
+    let mut stream = client(&server).chat_stream(&ChatRequest::new(vec![Message::user("hi")]));
     let mut events = Vec::new();
     while let Some(event) = stream.next().await {
         events.push(event.unwrap());
@@ -202,7 +202,7 @@ async fn generate_uses_responses_api() {
         .await;
 
     let response = client(&server)
-        .generate(GenerateRequest::new("say hi"))
+        .generate(&GenerateRequest::new("say hi"))
         .await
         .unwrap();
     assert_eq!(response.content, "Generated text.");
@@ -224,7 +224,10 @@ async fn embeddings_sorted_by_index() {
         .await;
 
     let embeddings = client(&server)
-        .embeddings(EmbeddingsRequest::new(vec!["a".to_owned(), "b".to_owned()]))
+        .embeddings(&EmbeddingsRequest::new(vec![
+            "a".to_owned(),
+            "b".to_owned(),
+        ]))
         .await
         .unwrap();
 

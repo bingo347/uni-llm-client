@@ -38,16 +38,18 @@ OpenAI-compatible API, etc.).
 use uni_llm_client::{Chat, ChatRequest, Message, OllamaBuilder};
 
 # async fn run() -> Result<(), uni_llm_client::UniError> {
-// OpenAI — one builder per provider, the model lives in the type system
+// OpenAI — one builder per provider; the model normally lives in the
+// request, the builder default only fills in requests that omit one.
 let openai = uni_llm_client::OpenAiBuilder::new("sk-...")
-    .model("gpt-4o");
+    .model("gpt-4o")
+    .build();
 
-// Native Ollama — no API key required; the default model can be omitted,
-// then every call takes the model explicitly: `.chat("llama3.2", request)`
+// Native Ollama — no API key required; a client without a default model
+// simply sends requests as-is, and the server may apply its own default.
 let ollama = OllamaBuilder::new().model("qwen3");
 
 let answer = ollama
-    .chat(ChatRequest::new(vec![Message::user("Hello!")]))
+    .chat(&ChatRequest::new(vec![Message::user("Hello!")]))
     .await?;
 # Ok(()) }
 ```
@@ -61,7 +63,8 @@ use uni_llm_client::{Chat, ChatRequest, Message, OpenAiBuilder};
 # async fn run() -> Result<(), uni_llm_client::UniError> {
 let mut stream = OpenAiBuilder::new("sk-...")
     .model("gpt-4o")
-    .chat_stream(ChatRequest::new(vec![Message::user("Hello!")]));
+    .build()
+    .chat_stream(&ChatRequest::new(vec![Message::user("Hello!")]));
 while let Some(event) = stream.next().await {
     println!("{event:?}"); // TextDelta, ThinkingDelta, ToolCallDelta, Usage, Done
 }
@@ -74,8 +77,9 @@ operations its API supports.
 
 ## Architecture
 
-- `UniClient<P, M>` — generic over the provider marker and the default-model
-  marker (`WithModel`/`NoModel`), no enum dispatch, no `async-trait`
+- `UniClient<P>` — generic over the provider type only, no enum dispatch,
+  no `async-trait`; the model lives in the request, the client default
+  fills in requests that omit one
 - One trait per request type; shared traits for equivalent endpoints
   (`/api/tags` for Ollama and `/models` for OpenAI — one trait)
 - Errors — a single `UniError` (thiserror); retry with exponential

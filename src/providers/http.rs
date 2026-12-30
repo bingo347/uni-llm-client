@@ -30,7 +30,7 @@ pub async fn post_json(
     client: &reqwest::Client,
     url: &str,
     body: &Value,
-    model: Option<ModelId>,
+    model: Option<&str>,
 ) -> Result<Value, UniError> {
     let response = client
         .post(url)
@@ -65,7 +65,7 @@ pub async fn get_json(
 pub async fn check_status(
     provider: &'static str,
     response: reqwest::Response,
-    model: Option<ModelId>,
+    model: Option<&str>,
 ) -> Result<reqwest::Response, UniError> {
     let status = response.status();
     if status.is_success() {
@@ -80,7 +80,10 @@ pub async fn check_status(
             provider,
             retry_after,
         },
-        404 if let Some(model) = model => UniError::ModelNotFound { provider, model },
+        404 if let Some(model) = model => UniError::ModelNotFound {
+            provider,
+            model: model.into(),
+        },
         _ => UniError::Provider {
             provider,
             status: status.as_u16(),
@@ -124,12 +127,20 @@ pub fn decode_json<T: DeserializeOwned>(provider: &'static str, text: &str) -> R
     })
 }
 
-/// Returns the model or fails with a decode error.
-pub fn require_model(provider: &'static str, model: Option<ModelId>) -> Result<ModelId, UniError> {
-    model.ok_or_else(|| UniError::Decode {
-        provider,
-        message: "no model specified in the request and none set on the client".to_owned(),
-    })
+/// Resolves the effective model: the request's model wins, the client
+/// default fills in when the request carries none.
+///
+/// `None` means no model anywhere: the request body is then sent without
+/// a `model` field and the server may apply its own default.
+pub fn resolve_model(requested: Option<&ModelId>, default: Option<&ModelId>) -> Option<ModelId> {
+    requested.or(default).cloned()
+}
+
+/// Inserts the `model` field into a request body when a model is known.
+pub fn insert_model(body: &mut Value, model: Option<&str>) {
+    if let (Some(map), Some(model)) = (body.as_object_mut(), model) {
+        map.insert("model".to_owned(), serde_json::json!(model));
+    }
 }
 
 /// Deep-merges user `extra` fields into a request body.
@@ -145,7 +156,10 @@ pub fn merge_extra(body: &mut Value, extra: &serde_json::Map<String, Value>) {
 }
 
 /// Recursively merges `source` into `target`; `source` wins at the leaves.
-fn merge_into(target: &mut serde_json::Map<String, Value>, source: &serde_json::Map<String, Value>) {
+fn merge_into(
+    target: &mut serde_json::Map<String, Value>,
+    source: &serde_json::Map<String, Value>,
+) {
     use serde_json::map::Entry;
     for (key, value) in source {
         match target.entry(key.clone()) {
@@ -186,10 +200,9 @@ mod tests {
     #[test]
     fn merge_extra_adds_missing_keys_and_keeps_scalars_merged() {
         let mut body = json!({"model": "m", "options": {"num_ctx": 4096}});
-        let extra: Map<String, Value> = serde_json::from_value(
-            json!({"options": {"num_ctx": 8192}, "system": "extra system"}),
-        )
-        .unwrap();
+        let extra: Map<String, Value> =
+            serde_json::from_value(json!({"options": {"num_ctx": 8192}, "system": "extra system"}))
+                .unwrap();
         merge_extra(&mut body, &extra);
         assert_eq!(
             body,

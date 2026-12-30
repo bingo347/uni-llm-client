@@ -11,15 +11,18 @@ pub type UniStream = Pin<Box<dyn Stream<Item = Result<UniEvent, UniError>> + Sen
 /// Multi-message chat with a model.
 pub trait Chat: Send + Sync {
     /// Sends a chat request and awaits the full response.
+    ///
+    /// `default_model` is applied when the request carries no model.
     fn chat(
         &self,
         req: &ChatRequest,
+        default_model: Option<&ModelId>,
     ) -> impl Future<Output = Result<ChatResponse, UniError>> + Send;
 
     /// Sends a chat request and streams the response events.
     ///
     /// Stream errors (transport, decode) arrive as `Err` items.
-    fn chat_stream(&self, req: &ChatRequest) -> UniStream;
+    fn chat_stream(&self, req: &ChatRequest, default_model: Option<&ModelId>) -> UniStream;
 }
 
 /// A chat request.
@@ -204,14 +207,6 @@ impl ChatRequest {
     #[must_use]
     pub fn extra(mut self, key: impl Into<String>, value: Value) -> Self {
         self.extra.insert(key.into(), value);
-        self
-    }
-
-    /// Applies the default model when the request has none.
-    pub(crate) fn with_default_model(mut self, default: Option<&str>) -> Self {
-        if self.model.is_none() {
-            self.model = default.map(Into::into);
-        }
         self
     }
 }

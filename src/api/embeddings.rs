@@ -7,9 +7,12 @@ use std::future::Future;
 /// Embedding of texts.
 pub trait Embeddings: Send + Sync {
     /// Embeds the input texts.
+    ///
+    /// `default_model` is applied when the request carries no model.
     fn embeddings(
         &self,
         req: &EmbeddingsRequest,
+        default_model: Option<&ModelId>,
     ) -> impl Future<Output = Result<Vec<Embedding>, UniError>> + Send;
 }
 
@@ -55,14 +58,6 @@ impl EmbeddingsRequest {
     #[must_use]
     pub fn extra(mut self, key: impl Into<String>, value: Value) -> Self {
         self.extra.insert(key.into(), value);
-        self
-    }
-
-    /// Applies the default model when the request has none.
-    pub(crate) fn with_default_model(mut self, default: Option<&str>) -> Self {
-        if self.model.is_none() {
-            self.model = default.map(Into::into);
-        }
         self
     }
 }

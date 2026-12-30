@@ -4,12 +4,12 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use uni_llm_client::{
     Anthropic, AnthropicBuilder, ChatRequest, ContentPart, FinishReason, Message, ToolCall,
-    ToolDefinition, ToolResult, UniClient, UniError, UniEvent, Usage, WithDefaultModel,
+    ToolDefinition, ToolResult, UniClient, UniError, UniEvent, Usage,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-type Client = UniClient<Anthropic, WithDefaultModel>;
+type Client = UniClient<Anthropic>;
 
 fn client(server: &MockServer) -> Client {
     AnthropicBuilder::new("sk-ant-test")
@@ -45,7 +45,7 @@ async fn maps_message_response() {
         .await;
 
     let response = client(&server)
-        .chat(ChatRequest::new(vec![Message::user("Weather?")]))
+        .chat(&ChatRequest::new(vec![Message::user("Weather?")]))
         .await
         .unwrap();
 
@@ -68,7 +68,7 @@ async fn sends_headers_and_system_message() {
 
     let request = ChatRequest::new(vec![Message::system("be nice"), Message::user("Weather?")])
         .max_tokens(256);
-    client(&server).chat(request).await.unwrap();
+    client(&server).chat(&request).await.unwrap();
 
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests[0].headers["x-api-key"], "sk-ant-test");
@@ -111,7 +111,7 @@ async fn maps_tool_use_and_tool_results() {
         Message::tool_result("tu_1", "sunny"),
     ];
     let response = client(&server)
-        .chat(ChatRequest::new(messages))
+        .chat(&ChatRequest::new(messages))
         .await
         .unwrap();
 
@@ -140,7 +140,7 @@ async fn maps_authentication_error() {
         .await;
 
     let error = client(&server)
-        .chat(ChatRequest::new(vec![Message::user("hi")]))
+        .chat(&ChatRequest::new(vec![Message::user("hi")]))
         .await
         .unwrap_err();
     assert!(matches!(error, UniError::Authentication { .. }));
@@ -166,7 +166,7 @@ async fn streams_typed_events() {
         .mount(&server)
         .await;
 
-    let mut stream = client(&server).chat_stream(ChatRequest::new(vec![Message::user("hi")]));
+    let mut stream = client(&server).chat_stream(&ChatRequest::new(vec![Message::user("hi")]));
     let mut events = Vec::new();
     while let Some(event) = stream.next().await {
         events.push(event.unwrap());

@@ -14,9 +14,9 @@ use crate::{
     Chat, ChatRequest, ChatResponse, ContentPart, Embedding, Embeddings, EmbeddingsRequest,
     FinishReason, Generate, GenerateRequest, GenerateResponse, ImageSource, Message, ModelId,
     ModelInfo, Models, Provider, Role, ToolCall, ToolCallDelta, ToolDefinition, UniClient,
-    UniError, UniEvent, UniStream, Usage, WithDefaultModel, WithoutDefaultModel,
+    UniError, UniEvent, UniStream, Usage,
     providers::{
-        TransportResult as _, check_status, merge_extra, require_model, sse::sse_payloads,
+        TransportResult as _, check_status, merge_extra, resolve_model, sse::sse_payloads,
     },
 };
 
@@ -66,15 +66,19 @@ impl GeminiBuilder {
         self
     }
 
-    /// Builds the client without a default model.
+    /// Builds the client. Requests carry their own model; when one omits
+    /// it, the client default (if any) applies, otherwise the request is
+    /// sent without a model field and the server may apply its own default.
     #[must_use]
-    pub fn build(self) -> UniClient<Gemini, WithoutDefaultModel> {
+    pub fn build(self) -> UniClient<Gemini> {
         let retry = self.retry;
         UniClient::new(self.provider(), None, retry)
     }
 
-    /// Builds the client with a default model.
-    pub fn model(self, model: impl Into<ModelId>) -> UniClient<Gemini, WithDefaultModel> {
+    /// Builds the client with a default model applied to requests that
+    /// omit one.
+    #[must_use]
+    pub fn model(self, model: impl Into<ModelId>) -> UniClient<Gemini> {
         let retry = self.retry;
         UniClient::new(self.provider(), Some(model.into()), retry)
     }
@@ -93,8 +97,10 @@ impl Gemini {
         format!("{}{}", self.base_url.trim_end_matches('/'), path)
     }
 
-    fn content_url(&self, model: &str, method: &str, sse: bool) -> String {
-        let mut url = self.url(&format!("/models/{model}:{method}"));
+    fn content_url(&self, model: Option<&str>, method: &str, sse: bool) -> String {
+        // A missing model produces a `models/:method` URL; the server
+        // rejects it (Gemini has no server-side default).
+        let mut url = self.url(&format!("/models/{}:{method}", model.unwrap_or_default()));
         if sse {
             url.push_str("?alt=sse");
         }
@@ -113,7 +119,7 @@ impl Gemini {
 fn image_source_to_wire(source: &ImageSource) -> Value {
     match source {
         ImageSource::Base64 { media_type, data } => json!({
-            "inline_data": {"mime_type": media_type, "data": data},
+            "inline_data": {"mime_type": media_type, "data": data}
         }),
         ImageSource::Url(url) => json!({"file_data": {"file_uri": url}}),
     }
@@ -125,7 +131,7 @@ fn content_part_to_wire(part: &ContentPart) -> Option<Value> {
         ContentPart::Text(_) => None,
         ContentPart::Image(source) => Some(image_source_to_wire(source)),
         ContentPart::ToolCall(call) => Some(json!({
-            "functionCall": {"name": call.name, "args": call.arguments},
+            "functionCall": {"name": call.name, "args": call.arguments}
         })),
         ContentPart::ToolResult(result) => Some(json!({
             "functionResponse": {
@@ -141,9 +147,9 @@ fn content_part_to_wire(part: &ContentPart) -> Option<Value> {
                                 None
                             }
                         })
-                        .collect::<String>(),
-                },
-            },
+                        .collect::<String>()
+                }
+            }
         })),
     }
 }
@@ -200,7 +206,7 @@ fn tools_to_wire(tools: &[ToolDefinition]) -> Value {
         json!({
             "name": tool.name,
             "description": tool.description,
-            "parameters": tool.parameters,
+            "parameters": tool.parameters
         })
     }).collect::<Vec<_>>()})
 }
@@ -225,7 +231,6 @@ fn generation_config(req: &ChatRequest) -> Value {
     }
     config
 }
-
 
 fn build_body(req: &ChatRequest) -> Value {
     let (system_instruction, contents) = messages_to_wire(&req.messages);
@@ -361,8 +366,15 @@ fn parse_content(value: &Value) -> Result<ParsedContent, UniError> {
     })
 }
 fn into_chat_response(parsed: ParsedContent, raw: Value) -> ChatResponse {
-    let ParsedContent { parts, reasoning, tool_calls, finish_reason, usage, extra, model } =
-        parsed;
+    let ParsedContent {
+        parts,
+        reasoning,
+        tool_calls,
+        finish_reason,
+        usage,
+        extra,
+        model,
+    } = parsed;
     ChatResponse {
         model,
         content: parts,
@@ -395,7 +407,15 @@ fn parse_generate_response(value: Value) -> Result<GenerateResponse, UniError> {
             }
         })
         .collect::<String>();
-    let ParsedContent { reasoning, tool_calls, finish_reason, usage, extra, model, .. } = parsed;
+    let ParsedContent {
+        reasoning,
+        tool_calls,
+        finish_reason,
+        usage,
+        extra,
+        model,
+        ..
+    } = parsed;
     Ok(GenerateResponse {
         model,
         content,
@@ -449,14 +469,8 @@ fn parse_stream_chunk(
                             .and_then(Value::as_str)
                             .or_else(|| call.get("name").and_then(Value::as_str))
                             .map(str::to_owned),
-                        name: call
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        arguments: call
-                            .get("args")
-                            .map(Value::to_string)
-                            .unwrap_or_default(),
+                        name: call.get("name").and_then(Value::as_str).map(str::to_owned),
+                        arguments: call.get("args").map(Value::to_string).unwrap_or_default(),
                     }));
                 }
             }
@@ -483,17 +497,21 @@ fn parse_stream_chunk(
 // ---------------------------------------------------------------------------
 
 impl Chat for Gemini {
-    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, UniError> {
-        let model = require_model(Gemini::NAME, req.model.clone())?;
+    async fn chat(
+        &self,
+        req: &ChatRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<ChatResponse, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
         let body = build_body(req);
-        let url = self.content_url(&model, "generateContent", false);
+        let url = self.content_url(model.as_deref(), "generateContent", false);
         let response = self
             .request(&url)
             .json(&body)
             .send()
             .await
             .map_transport(Gemini::NAME)?;
-        let response = check_status(Gemini::NAME, response, Some(model)).await?;
+        let response = check_status(Gemini::NAME, response, model.as_deref()).await?;
         let value: Value = response.json().await.map_err(|e| UniError::Decode {
             provider: Gemini::NAME,
             message: e.to_string(),
@@ -501,27 +519,29 @@ impl Chat for Gemini {
         parse_chat_response(value)
     }
 
-    fn chat_stream(&self, req: &ChatRequest) -> UniStream {
+    fn chat_stream(&self, req: &ChatRequest, default_model: Option<&ModelId>) -> UniStream {
         let http = self.http.clone();
         let api_key = self.api_key.clone();
         let base_url = self.base_url.clone();
-        // Body and URL are built inside the stream so that a missing model is
-        // reported as a stream error instead of a broken `models/:` URL.
+        let default_model = default_model.cloned();
+        // The stream is boxed and must outlive the call, so it owns a
+        // cloned request; the body and URL are built inside the stream.
         let req = req.clone();
         let model = req.model.clone();
         Box::pin(try_stream! {
-            let model = require_model(Gemini::NAME, model)?;
+            let model = resolve_model(model.as_ref(), default_model.as_ref());
             let body = build_body(&req);
             let url = format!(
-                "{}/models/{model}:streamGenerateContent?alt=sse",
-                base_url.trim_end_matches('/')
+                "{}/models/{}:streamGenerateContent?alt=sse",
+                base_url.trim_end_matches('/'),
+                model.as_deref().unwrap_or_default()
             );
             let response = http
                 .post(&url)
                 .header("x-goog-api-key", &api_key)
                 .json(&body)
                 .send().await.map_transport(Gemini::NAME)?;
-            let response = check_status(Gemini::NAME, response, Some(model)).await?;
+            let response = check_status(Gemini::NAME, response, model.as_deref()).await?;
             let mut finish: Option<FinishReason> = None;
             let mut tool_index = 0usize;
             let mut payloads = Box::pin(sse_payloads(Gemini::NAME, response.bytes_stream()));
@@ -541,16 +561,20 @@ impl Chat for Gemini {
 
 impl Generate for Gemini {
     /// Generation goes through generateContent with a single user message.
-    async fn generate(&self, req: &GenerateRequest) -> Result<GenerateResponse, UniError> {
-        let model = require_model(Gemini::NAME, req.model.clone())?;
+    async fn generate(
+        &self,
+        req: &GenerateRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<GenerateResponse, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
         let mut messages = Vec::new();
         if let Some(system) = &req.system {
             messages.push(Message::system(system.clone()));
         }
         messages.push(Message::user(req.prompt.clone()));
-        let url = self.content_url(&model, "generateContent", false);
+        let url = self.content_url(model.as_deref(), "generateContent", false);
         let chat_req = ChatRequest {
-            model: Some(model),
+            model,
             messages,
             tools: Vec::new(),
             json_schema: req.json_schema.clone(),
@@ -567,7 +591,7 @@ impl Generate for Gemini {
             .send()
             .await
             .map_transport(Gemini::NAME)?;
-        let response = check_status(Gemini::NAME, response, chat_req.model).await?;
+        let response = check_status(Gemini::NAME, response, chat_req.model.as_deref()).await?;
         let value: Value = response.json().await.map_err(|e| UniError::Decode {
             provider: Gemini::NAME,
             message: e.to_string(),
@@ -577,24 +601,29 @@ impl Generate for Gemini {
 }
 
 impl Embeddings for Gemini {
-    async fn embeddings(&self, req: &EmbeddingsRequest) -> Result<Vec<Embedding>, UniError> {
-        let model = require_model(Gemini::NAME, req.model.clone())?;
+    async fn embeddings(
+        &self,
+        req: &EmbeddingsRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<Vec<Embedding>, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
+        let model_path = format!("models/{}", model.as_deref().unwrap_or_default());
         let body = json!({
             "requests": req.inputs.iter().map(|text| {
-                json!({"model": format!("models/{model}"), "content": {"parts": [{"text": text}]}})
-            }).collect::<Vec<_>>(),
+                json!({"model": model_path, "content": {"parts": [{"text": text}]}})
+            }).collect::<Vec<_>>()
         });
         let mut body = body;
         merge_extra(&mut body, &req.extra);
 
-        let url = self.content_url(&model, "batchEmbedContents", false);
+        let url = self.content_url(model.as_deref(), "batchEmbedContents", false);
         let response = self
             .request(&url)
             .json(&body)
             .send()
             .await
             .map_transport(Gemini::NAME)?;
-        let response = check_status(Gemini::NAME, response, Some(model)).await?;
+        let response = check_status(Gemini::NAME, response, model.as_deref()).await?;
         let value: Value = response.json().await.map_err(|e| UniError::Decode {
             provider: Gemini::NAME,
             message: e.to_string(),

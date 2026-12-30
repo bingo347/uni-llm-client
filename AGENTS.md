@@ -125,11 +125,14 @@ Key observations:
   `.retry(...)`.
 - **The builder allows setting a default model for the instance**; it is
   used when a specific call has no model.
-- **Presence of a default model is expressed in the type system**: the
-  builder returns a client with a typed marker for model presence (types
-  `Client<P>` vs `Client<P, WithModel>`, or a similar marker approach),
-  so that calls without an explicit model compile only where a default is
-  set.
+- **Model presence is a runtime concern, not a type-level one**: the model
+  lives in the request (`ChatRequest.model` etc.), all client methods take
+  the request by reference, and the builder default is passed to the
+  provider as a separate trait argument
+  (`chat(&req, default_model)`) — no request cloning; the request's model
+  wins, the default fills in when the request omits one. A request without
+  a model is sent without the field entirely; the server may apply its own
+  default.
 
 ### 6.3 Configuration
 
@@ -182,8 +185,6 @@ Users compile only the providers they need.
 
 ## 10. Open Questions (deferred, not decided by the spec)
 
-- Exact marker-type syntax for the default model — to be chosen during
-  design (`WithModel` marker vs GAT approach).
 - Responses API support as a first-class operation or after MVP.
 - Whether one `UniClient` serves all operations or separate structs
   (GenerateClient / ChatClient).
@@ -194,9 +195,9 @@ Users compile only the providers they need.
 ```text
 src/
 ├── lib.rs              # docs, module declarations, reexports only
-├── client.rs           # UniClient<P, M> + provider builders live with providers
+├── client.rs           # UniClient<P> + provider builders live with providers
 ├── error.rs            # UniError (thiserror)
-├── types.rs            # request/response/event types, markers, ToolDefinition
+├── types.rs            # request/response/event types, ToolDefinition
 ├── api/                # operation traits (one trait per request type)
 │   ├── mod.rs          # pub(crate) module decls + `pub use` of traits
 │   ├── chat.rs         # trait Chat

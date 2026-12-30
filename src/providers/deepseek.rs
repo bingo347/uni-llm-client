@@ -9,14 +9,13 @@
 use crate::{
     Chat, ChatRequest, ChatResponse, FinishReason, Generate, GenerateRequest, GenerateResponse,
     Message, ModelId, ModelInfo, Models, Provider, UniClient, UniError, UniEvent, UniStream,
-    WithDefaultModel, WithoutDefaultModel,
     providers::{
-        TransportResult as _, check_status, get_json,
+        TransportResult as _, check_status, get_json, insert_model, merge_extra,
         openai::{
             insert_if_absent, messages_to_wire, parse_chat_response, parse_stream_payload,
             tools_to_wire,
         },
-        merge_extra, post_json, require_model,
+        post_json, resolve_model,
         sse::sse_payloads,
     },
 };
@@ -70,15 +69,19 @@ impl DeepSeekBuilder {
         self
     }
 
-    /// Builds the client without a default model.
+    /// Builds the client. Requests carry their own model; when one omits
+    /// it, the client default (if any) applies, otherwise the request is
+    /// sent without a model field and the server may apply its own default.
     #[must_use]
-    pub fn build(self) -> UniClient<DeepSeek, WithoutDefaultModel> {
+    pub fn build(self) -> UniClient<DeepSeek> {
         let retry = self.retry;
         UniClient::new(self.provider(), None, retry)
     }
 
-    /// Builds the client with a default model.
-    pub fn model(self, model: impl Into<ModelId>) -> UniClient<DeepSeek, WithDefaultModel> {
+    /// Builds the client with a default model applied to requests that
+    /// omit one.
+    #[must_use]
+    pub fn model(self, model: impl Into<ModelId>) -> UniClient<DeepSeek> {
         let retry = self.retry;
         UniClient::new(self.provider(), Some(model.into()), retry)
     }
@@ -109,12 +112,12 @@ impl DeepSeek {
         format!("{}{}", self.base_url.trim_end_matches('/'), path)
     }
 
-    fn chat_body(req: &ChatRequest, model: &str, stream: bool) -> Value {
+    fn chat_body(req: &ChatRequest, model: Option<&str>, stream: bool) -> Value {
         let mut body = json!({
-            "model": model,
             "messages": messages_to_wire(&req.messages),
-            "stream": stream,
+            "stream": stream
         });
+        insert_model(&mut body, model);
         if !req.tools.is_empty() {
             insert_if_absent(&mut body, "tools", tools_to_wire(&req.tools));
         }
@@ -138,33 +141,38 @@ impl DeepSeek {
 }
 
 impl Chat for DeepSeek {
-    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, UniError> {
-        let model = require_model(DeepSeek::NAME, req.model.clone())?;
-        let body = Self::chat_body(req, &model, false);
+    async fn chat(
+        &self,
+        req: &ChatRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<ChatResponse, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
+        let body = Self::chat_body(req, model.as_deref(), false);
         let value = post_json(
             DeepSeek::NAME,
             &self.http,
             &self.url("/chat/completions"),
             &body,
-            Some(model),
+            model.as_deref(),
         )
         .await?;
         parse_chat_response(value)
     }
 
-    fn chat_stream(&self, req: &ChatRequest) -> UniStream {
+    fn chat_stream(&self, req: &ChatRequest, default_model: Option<&ModelId>) -> UniStream {
         let url = self.url("/chat/completions");
         let http = self.http.clone();
         let api_key = self.api_key.clone();
-        // The body is built inside the stream so that a missing model can be
-        // reported as a stream error instead of silently posting `"model": ""`.
+        let default_model = default_model.cloned();
+        // The stream is boxed and must outlive the call, so it owns a
+        // cloned request; the body is built inside the stream from it.
         let req = req.clone();
         let model = req.model.clone();
         Box::pin(try_stream! {
-            let model = require_model(DeepSeek::NAME, model)?;
-            let body = Self::chat_body(&req, &model, true);
+            let model = resolve_model(model.as_ref(), default_model.as_ref());
+            let body = Self::chat_body(&req, model.as_deref(), true);
             let response = http.post(&url).bearer_auth(&api_key).json(&body).send().await.map_transport(DeepSeek::NAME)?;
-            let response = check_status(DeepSeek::NAME, response, Some(model)).await?;
+            let response = check_status(DeepSeek::NAME, response, model.as_deref()).await?;
             let mut finish: Option<FinishReason> = None;
             let mut payloads = Box::pin(sse_payloads(DeepSeek::NAME, response.bytes_stream()));
             while let Some(payload) = payloads.as_mut().next().await {
@@ -183,15 +191,19 @@ impl Chat for DeepSeek {
 
 impl Generate for DeepSeek {
     /// `DeepSeek` has no Responses API; generation goes through chat.
-    async fn generate(&self, req: &GenerateRequest) -> Result<GenerateResponse, UniError> {
-        let model = require_model(DeepSeek::NAME, req.model.clone())?;
+    async fn generate(
+        &self,
+        req: &GenerateRequest,
+        default_model: Option<&ModelId>,
+    ) -> Result<GenerateResponse, UniError> {
+        let model = resolve_model(req.model.as_ref(), default_model);
         let mut messages = Vec::new();
         if let Some(system) = &req.system {
             messages.push(Message::system(system.clone()));
         }
         messages.push(Message::user(req.prompt.clone()));
         let chat_req = ChatRequest {
-            model: Some(model),
+            model,
             messages,
             tools: Vec::new(),
             json_schema: req.json_schema.clone(),
@@ -201,13 +213,13 @@ impl Generate for DeepSeek {
             max_context: req.max_context,
             extra: req.extra.clone(),
         };
-        let body = Self::chat_body(&chat_req, chat_req.model.as_deref().unwrap_or_default(), false);
+        let body = Self::chat_body(&chat_req, chat_req.model.as_deref(), false);
         let value = post_json(
             DeepSeek::NAME,
             &self.http,
             &self.url("/chat/completions"),
             &body,
-            chat_req.model,
+            chat_req.model.as_deref(),
         )
         .await?;
         parse_chat_response(value).map(GenerateResponse::from_chat_response)
