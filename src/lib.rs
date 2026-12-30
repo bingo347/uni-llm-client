@@ -90,3 +90,88 @@ pub use self::{
     error::UniError,
     providers::Provider,
 };
+
+#[cfg(feature = "anthropic")]
+/// A [`UniClient`] pre-bound to the [`Anthropic`] provider.
+///
+/// The generic parameter `M` controls whether the client carries a default
+/// model ([`WithDefaultModel`]) or requires it per-request ([`WithoutDefaultModel`]).
+///
+/// # Example
+///
+/// ```ignore
+/// use uni_llm_client::{AnthropicBuilder, AnthropicClient};
+///
+/// let client: AnthropicClient = AnthropicBuilder::new("sk-ant-...")
+///     .model("claude-sonnet-4-5")
+///     .build();
+/// ```
+pub type AnthropicClient<M = WithoutDefaultModel> = UniClient<Anthropic, M>;
+
+#[cfg(feature = "deepseek")]
+/// A [`UniClient`] pre-bound to the [`DeepSeek`] provider.
+///
+/// The generic parameter `M` controls whether the client carries a default
+/// model ([`WithDefaultModel`]) or requires it per-request ([`WithoutDefaultModel`]).
+///
+/// # Example
+///
+/// ```ignore
+/// use uni_llm_client::{DeepSeekBuilder, DeepSeekClient};
+///
+/// let client: DeepSeekClient = DeepSeekBuilder::new("sk-...")
+///     .model("deepseek-chat")
+///     .build();
+/// ```
+pub type DeepSeekClient<M = WithoutDefaultModel> = UniClient<DeepSeek, M>;
+
+#[cfg(feature = "gemini")]
+/// A [`UniClient`] pre-bound to the [`Gemini`] provider.
+///
+/// The generic parameter `M` controls whether the client carries a default
+/// model ([`WithDefaultModel`]) or requires it per-request ([`WithoutDefaultModel`]).
+///
+/// # Example
+///
+/// ```ignore
+/// use uni_llm_client::{GeminiBuilder, GeminiClient};
+///
+/// let client: GeminiClient = GeminiBuilder::new("AIza...")
+///     .model("gemini-2.5-flash")
+///     .build();
+/// ```
+pub type GeminiClient<M = WithoutDefaultModel> = UniClient<Gemini, M>;
+
+#[cfg(feature = "ollama")]
+/// A [`UniClient`] pre-bound to the [`Ollama`] provider.
+///
+/// The generic parameter `M` controls whether the client carries a default
+/// model ([`WithDefaultModel`]) or requires it per-request ([`WithoutDefaultModel`]).
+///
+/// # Example
+///
+/// ```ignore
+/// use uni_llm_client::{OllamaBuilder, OllamaClient};
+///
+/// let client: OllamaClient = OllamaBuilder::new()
+///     .model("llama3.2")
+///     .build();
+/// ```
+pub type OllamaClient<M = WithoutDefaultModel> = UniClient<Ollama, M>;
+
+#[cfg(feature = "openai")]
+/// A [`UniClient`] pre-bound to the [`OpenAi`] provider.
+///
+/// The generic parameter `M` controls whether the client carries a default
+/// model ([`WithDefaultModel`]) or requires it per-request ([`WithoutDefaultModel`]).
+///
+/// # Example
+///
+/// ```ignore
+/// use uni_llm_client::{OpenAiBuilder, OpenAiClient};
+///
+/// let client: OpenAiClient = OpenAiBuilder::new("sk-...")
+///     .model("gpt-4o")
+///     .build();
+/// ```
+pub type OpenAiClient<M = WithoutDefaultModel> = UniClient<OpenAi, M>;

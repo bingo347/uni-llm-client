@@ -16,7 +16,7 @@ A universal Rust library for working with five LLM API providers through a singl
 - **English only** in `README.md`, `AGENTS.md`, and code comments.
   (Conversation with the maintainer may be in Russian; documentation and
   comments are English.)
-- **`lib.rs` contains only documentation, module declarations, and
+- **`lib.rs` contains only documentation, module declarations, type aliases and
   reexports** — no other code.
 - **Dependencies in `Cargo.toml` are sorted alphabetically.**
 - **No silencing lints to make errors disappear.** Fix compiler errors and
