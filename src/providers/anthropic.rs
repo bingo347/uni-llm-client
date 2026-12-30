@@ -10,8 +10,8 @@ use crate::{
     GenerateResponse, ImageSource, Message, ModelId, ModelInfo, Models, Provider, Role, ToolCall,
     ToolCallDelta, ToolDefinition, UniClient, UniError, UniEvent, UniStream, Usage,
     providers::{
-        TransportResult as _, check_status, insert_model, merge_extra, resolve_model,
-        sse::sse_payloads,
+        TransportResult as _, api_key_header, check_status, insert_model, merge_extra,
+        resolve_model, sse::sse_payloads,
     },
 };
 use async_stream::try_stream;
@@ -26,7 +26,7 @@ const DEFAULT_MAX_TOKENS: u32 = 1024;
 #[derive(Debug, Clone)]
 pub struct Anthropic {
     http: reqwest::Client,
-    api_key: String,
+    api_key: Option<String>,
     base_url: String,
 }
 
@@ -37,21 +37,37 @@ impl Provider for Anthropic {
 /// Builder for [`Anthropic`].
 #[derive(Debug, Clone)]
 pub struct AnthropicBuilder {
-    api_key: String,
+    api_key: Option<String>,
     base_url: Option<String>,
     default_model: Option<ModelId>,
     retry: usize,
 }
 
+impl Default for AnthropicBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AnthropicBuilder {
-    /// Creates a builder requiring an API key.
-    pub fn new(api_key: impl Into<String>) -> Self {
+    /// Creates a builder. The API key is optional — OpenAI-compatible
+    /// proxies and local servers may need no authentication; set one
+    /// with [`api_key`](Self::api_key) when required.
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
-            api_key: api_key.into(),
+            api_key: None,
             base_url: None,
             default_model: None,
             retry: 0,
         }
+    }
+
+    /// Sets the API key.
+    #[must_use]
+    pub fn api_key(mut self, api_key: impl Into<String>) -> Self {
+        self.api_key = Some(api_key.into());
+        self
     }
 
     /// Overrides the base URL (e.g. for a gateway).
@@ -104,10 +120,11 @@ impl Anthropic {
     }
 
     fn request(&self, url: &str) -> reqwest::RequestBuilder {
-        self.http
+        let req = self
+            .http
             .post(url)
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", ANTHROPIC_VERSION)
+            .header("anthropic-version", ANTHROPIC_VERSION);
+        api_key_header(req, "x-api-key", self.api_key.as_deref())
     }
 }
 
@@ -501,12 +518,14 @@ impl Chat for Anthropic {
         Box::pin(try_stream! {
             let model = resolve_model(model.as_ref(), default_model.as_ref());
             let body = build_body(&req, model.as_deref(), true);
-            let response = http
+            let req = http
                 .post(&url)
-                .header("x-api-key", &api_key)
-                .header("anthropic-version", ANTHROPIC_VERSION)
+                .header("anthropic-version", ANTHROPIC_VERSION);
+            let response = api_key_header(req, "x-api-key", api_key.as_deref())
                 .json(&body)
-                .send().await.map_transport(Anthropic::NAME)?;
+                .send()
+                .await
+                .map_transport(Anthropic::NAME)?;
             let response = check_status(Anthropic::NAME, response, model.as_deref()).await?;
             let mut finish: Option<FinishReason> = None;
             let mut usage = StreamUsage::default();
@@ -584,11 +603,11 @@ impl Models for Anthropic {
                 || format!("{}?limit=1000", self.url("/v1/models")),
                 |id| format!("{}?limit=1000&after_id={id}", self.url("/v1/models")),
             );
-            let response = self
+            let req = self
                 .http
                 .get(&url)
-                .header("x-api-key", &self.api_key)
-                .header("anthropic-version", ANTHROPIC_VERSION)
+                .header("anthropic-version", ANTHROPIC_VERSION);
+            let response = api_key_header(req, "x-api-key", self.api_key.as_deref())
                 .send()
                 .await
                 .map_transport(Anthropic::NAME)?;

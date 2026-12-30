@@ -16,7 +16,8 @@ use crate::{
     ModelInfo, Models, Provider, Role, ToolCall, ToolCallDelta, ToolDefinition, UniClient,
     UniError, UniEvent, UniStream, Usage,
     providers::{
-        TransportResult as _, check_status, merge_extra, resolve_model, sse::sse_payloads,
+        TransportResult as _, api_key_header, check_status, merge_extra, resolve_model,
+        sse::sse_payloads,
     },
 };
 
@@ -26,7 +27,7 @@ const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta
 #[derive(Debug, Clone)]
 pub struct Gemini {
     http: reqwest::Client,
-    api_key: String,
+    api_key: Option<String>,
     base_url: String,
 }
 
@@ -37,21 +38,37 @@ impl Provider for Gemini {
 /// Builder for [`Gemini`].
 #[derive(Debug, Clone)]
 pub struct GeminiBuilder {
-    api_key: String,
+    api_key: Option<String>,
     base_url: Option<String>,
     default_model: Option<ModelId>,
     retry: usize,
 }
 
+impl Default for GeminiBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GeminiBuilder {
-    /// Creates a builder requiring an API key.
-    pub fn new(api_key: impl Into<String>) -> Self {
+    /// Creates a builder. The API key is optional — proxies and local
+    /// servers may need no authentication; set one with
+    /// [`api_key`](Self::api_key) when required.
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
-            api_key: api_key.into(),
+            api_key: None,
             base_url: None,
             default_model: None,
             retry: 0,
         }
+    }
+
+    /// Sets the API key.
+    #[must_use]
+    pub fn api_key(mut self, api_key: impl Into<String>) -> Self {
+        self.api_key = Some(api_key.into());
+        self
     }
 
     /// Overrides the base URL (e.g. for a proxy).
@@ -114,7 +131,11 @@ impl Gemini {
     }
 
     fn request(&self, url: &str) -> reqwest::RequestBuilder {
-        self.http.post(url).header("x-goog-api-key", &self.api_key)
+        api_key_header(
+            self.http.post(url),
+            "x-goog-api-key",
+            self.api_key.as_deref(),
+        )
     }
 }
 
@@ -542,11 +563,12 @@ impl Chat for Gemini {
                 base_url.trim_end_matches('/'),
                 model.as_deref().unwrap_or_default()
             );
-            let response = http
-                .post(&url)
-                .header("x-goog-api-key", &api_key)
+            let request = api_key_header(http.post(&url), "x-goog-api-key", api_key.as_deref());
+            let response = request
                 .json(&body)
-                .send().await.map_transport(Gemini::NAME)?;
+                .send()
+                .await
+                .map_transport(Gemini::NAME)?;
             let response = check_status(Gemini::NAME, response, model.as_deref()).await?;
             let mut finish: Option<FinishReason> = None;
             let mut tool_index = 0usize;
@@ -667,13 +689,14 @@ impl Models for Gemini {
                 url.push_str("&pageToken=");
                 url.push_str(token);
             }
-            let response = self
-                .http
-                .get(&url)
-                .header("x-goog-api-key", &self.api_key)
-                .send()
-                .await
-                .map_transport(Gemini::NAME)?;
+            let response = api_key_header(
+                self.http.get(&url),
+                "x-goog-api-key",
+                self.api_key.as_deref(),
+            )
+            .send()
+            .await
+            .map_transport(Gemini::NAME)?;
             let response = check_status(Gemini::NAME, response, None).await?;
             let value: Value = response.json().await.map_err(|e| UniError::Decode {
                 provider: Gemini::NAME,

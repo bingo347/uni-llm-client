@@ -6,8 +6,8 @@ use crate::{
     ModelInfo, Models, Provider, Role, ToolCall, ToolCallDelta, ToolDefinition, UniClient,
     UniError, UniEvent, UniStream, Usage,
     providers::{
-        TransportResult as _, check_status, get_json, insert_model, merge_extra, post_json,
-        resolve_model, sse::sse_payloads,
+        TransportResult as _, bearer_auth, check_status, get_json, insert_model, merge_extra,
+        post_json, resolve_model, sse::sse_payloads,
     },
 };
 use async_stream::try_stream;
@@ -20,7 +20,7 @@ const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 #[derive(Debug, Clone)]
 pub struct OpenAi {
     http: reqwest::Client,
-    api_key: String,
+    api_key: Option<String>,
     base_url: String,
 }
 
@@ -31,21 +31,37 @@ impl Provider for OpenAi {
 /// Builder for [`OpenAi`].
 #[derive(Debug, Clone)]
 pub struct OpenAiBuilder {
-    api_key: String,
+    api_key: Option<String>,
     base_url: Option<String>,
     default_model: Option<ModelId>,
     retry: usize,
 }
 
+impl Default for OpenAiBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl OpenAiBuilder {
-    /// Creates a builder requiring an API key.
-    pub fn new(api_key: impl Into<String>) -> Self {
+    /// Creates a builder. The API key is optional — OpenAI-compatible
+    /// gateways and local servers may need no authentication; set one
+    /// with [`api_key`](Self::api_key) when required.
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
-            api_key: api_key.into(),
+            api_key: None,
             base_url: None,
             default_model: None,
             retry: 0,
         }
+    }
+
+    /// Sets the API key.
+    #[must_use]
+    pub fn api_key(mut self, api_key: impl Into<String>) -> Self {
+        self.api_key = Some(api_key.into());
+        self
     }
 
     /// Overrides the base URL (e.g. for an OpenAI-compatible gateway).
@@ -75,7 +91,7 @@ impl OpenAiBuilder {
     ///
     /// # Panics
     ///
-    /// Panics if the API key is not a valid HTTP header value.
+    /// Panics if a configured API key is not a valid HTTP header value.
     #[must_use]
     pub fn build(self) -> UniClient<OpenAi> {
         let Self {
@@ -87,11 +103,13 @@ impl OpenAiBuilder {
         // The API key travels as a default header so that both the shared
         // `post_json`/`get_json` helpers and streaming sends are authenticated.
         let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(
-            reqwest::header::AUTHORIZATION,
-            reqwest::header::HeaderValue::from_str(&format!("Bearer {api_key}"))
-                .expect("API key is valid header value"),
-        );
+        if let Some(api_key) = &api_key {
+            headers.insert(
+                reqwest::header::AUTHORIZATION,
+                reqwest::header::HeaderValue::from_str(&format!("Bearer {api_key}"))
+                    .expect("API key is valid header value"),
+            );
+        }
         let http = reqwest::Client::builder()
             .default_headers(headers)
             .build()
@@ -511,7 +529,12 @@ impl Chat for OpenAi {
             }
             merge_extra(&mut body, &req.extra);
 
-            let response = http.post(&url).bearer_auth(&api_key).json(&body).send().await.map_transport(OpenAi::NAME)?;
+            let request = bearer_auth(http.post(&url), api_key.as_deref());
+            let response = request
+                .json(&body)
+                .send()
+                .await
+                .map_transport(OpenAi::NAME)?;
             let response = check_status(OpenAi::NAME, response, model.as_deref()).await?;
             let mut finish: Option<FinishReason> = None;
             let mut payloads = Box::pin(sse_payloads(OpenAi::NAME, response.bytes_stream()));

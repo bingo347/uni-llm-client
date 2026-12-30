@@ -12,7 +12,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 type Client = UniClient<Anthropic>;
 
 fn client(server: &MockServer) -> Client {
-    AnthropicBuilder::new("sk-ant-test")
+    AnthropicBuilder::new()
+        .api_key("sk-ant-test")
         .model("claude-sonnet-4-5")
         .base_url(server.uri())
         .build()

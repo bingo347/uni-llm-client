@@ -47,6 +47,13 @@ impl<P> UniClient<P> {
     }
 }
 
+impl<P: Provider> UniClient<P> {
+    /// The underlying provider name.
+    pub const fn provider_name(&self) -> &'static str {
+        P::NAME
+    }
+}
+
 impl<P: Provider + Models> UniClient<P> {
     /// Lists the models available through the provider.
     ///

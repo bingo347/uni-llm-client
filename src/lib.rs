@@ -12,7 +12,7 @@
 //! use uni_llm_client::{ChatRequest, Message, OpenAiBuilder};
 //!
 //! # async fn run() -> Result<(), uni_llm_client::UniError> {
-//! let client = OpenAiBuilder::new("sk-...").model("gpt-4o").build();
+//! let client = OpenAiBuilder::new().api_key("sk-...").model("gpt-4o").build();
 //! let response = client
 //!     .chat(&ChatRequest::new(vec![Message::user("Hello!")]))
 //!     .await?;
@@ -104,7 +104,7 @@ pub use self::{
 /// ```ignore
 /// use uni_llm_client::{AnthropicBuilder, AnthropicClient};
 ///
-/// let client: AnthropicClient = AnthropicBuilder::new("sk-ant-...")
+/// let client: AnthropicClient = AnthropicBuilder::new().api_key("sk-ant-...")
 ///     .model("claude-sonnet-4-5")
 ///     .build();
 /// ```
@@ -122,7 +122,7 @@ pub type AnthropicClient = UniClient<Anthropic>;
 /// ```ignore
 /// use uni_llm_client::{DeepSeekBuilder, DeepSeekClient};
 ///
-/// let client: DeepSeekClient = DeepSeekBuilder::new("sk-...")
+/// let client: DeepSeekClient = DeepSeekBuilder::new().api_key("sk-...")
 ///     .model("deepseek-chat")
 ///     .build();
 /// ```
@@ -140,7 +140,7 @@ pub type DeepSeekClient = UniClient<DeepSeek>;
 /// ```ignore
 /// use uni_llm_client::{GeminiBuilder, GeminiClient};
 ///
-/// let client: GeminiClient = GeminiBuilder::new("AIza...")
+/// let client: GeminiClient = GeminiBuilder::new().api_key("AIza...")
 ///     .model("gemini-2.5-flash")
 ///     .build();
 /// ```
@@ -176,7 +176,7 @@ pub type OllamaClient = UniClient<Ollama>;
 /// ```ignore
 /// use uni_llm_client::{OpenAiBuilder, OpenAiClient};
 ///
-/// let client: OpenAiClient = OpenAiBuilder::new("sk-...")
+/// let client: OpenAiClient = OpenAiBuilder::new().api_key("sk-...")
 ///     .model("gpt-4o")
 ///     .build();
 /// ```

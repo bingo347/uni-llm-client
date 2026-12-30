@@ -12,7 +12,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 type Client = UniClient<OpenAi>;
 
 fn client(server: &MockServer) -> Client {
-    OpenAiBuilder::new("sk-test")
+    OpenAiBuilder::new()
+        .api_key("sk-test")
         .base_url(format!("{}/v1", server.uri()))
         .model("gpt-4o")
         .build()
@@ -253,4 +254,27 @@ async fn lists_models() {
     let models = client(&server).models().await.unwrap();
     let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["gpt-4o", "gpt-4o-mini"]);
+}
+
+#[tokio::test]
+async fn keyless_client_sends_no_authorization() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_response()))
+        .mount(&server)
+        .await;
+
+    // No `.api_key(...)` — a local server or gateway without auth.
+    let client: Client = OpenAiBuilder::new()
+        .base_url(format!("{}/v1", server.uri()))
+        .model("gpt-4o")
+        .build();
+    client
+        .chat(&ChatRequest::new(vec![Message::user("Weather?")]))
+        .await
+        .unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    assert!(!requests[0].headers.contains_key("authorization"));
 }

@@ -10,7 +10,7 @@ use crate::{
     Chat, ChatRequest, ChatResponse, FinishReason, Generate, GenerateRequest, GenerateResponse,
     Message, ModelId, ModelInfo, Models, Provider, UniClient, UniError, UniEvent, UniStream,
     providers::{
-        TransportResult as _, check_status, get_json, insert_model, merge_extra,
+        TransportResult as _, bearer_auth, check_status, get_json, insert_model, merge_extra,
         openai::{
             insert_if_absent, messages_to_wire, parse_chat_response, parse_stream_payload,
             tools_to_wire,
@@ -29,7 +29,7 @@ const DEFAULT_BASE_URL: &str = "https://api.deepseek.com";
 #[derive(Debug, Clone)]
 pub struct DeepSeek {
     http: reqwest::Client,
-    api_key: String,
+    api_key: Option<String>,
     base_url: String,
 }
 
@@ -40,21 +40,37 @@ impl Provider for DeepSeek {
 /// Builder for [`DeepSeek`].
 #[derive(Debug, Clone)]
 pub struct DeepSeekBuilder {
-    api_key: String,
+    api_key: Option<String>,
     base_url: Option<String>,
     default_model: Option<ModelId>,
     retry: usize,
 }
 
+impl Default for DeepSeekBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DeepSeekBuilder {
-    /// Creates a builder requiring an API key.
-    pub fn new(api_key: impl Into<String>) -> Self {
+    /// Creates a builder. The API key is optional — OpenAI-compatible
+    /// gateways and local servers may need no authentication; set one
+    /// with [`api_key`](Self::api_key) when required.
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
-            api_key: api_key.into(),
+            api_key: None,
             base_url: None,
             default_model: None,
             retry: 0,
         }
+    }
+
+    /// Sets the API key.
+    #[must_use]
+    pub fn api_key(mut self, api_key: impl Into<String>) -> Self {
+        self.api_key = Some(api_key.into());
+        self
     }
 
     /// Overrides the base URL (e.g. for an OpenAI-compatible gateway).
@@ -84,7 +100,7 @@ impl DeepSeekBuilder {
     ///
     /// # Panics
     ///
-    /// Panics if the API key is not a valid HTTP header value.
+    /// Panics if a configured API key is not a valid HTTP header value.
     #[must_use]
     pub fn build(self) -> UniClient<DeepSeek> {
         let Self {
@@ -96,11 +112,13 @@ impl DeepSeekBuilder {
         // The API key travels as a default header so that both the shared
         // `post_json`/`get_json` helpers and streaming sends are authenticated.
         let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(
-            reqwest::header::AUTHORIZATION,
-            reqwest::header::HeaderValue::from_str(&format!("Bearer {api_key}"))
-                .expect("API key is valid header value"),
-        );
+        if let Some(api_key) = &api_key {
+            headers.insert(
+                reqwest::header::AUTHORIZATION,
+                reqwest::header::HeaderValue::from_str(&format!("Bearer {api_key}"))
+                    .expect("API key is valid header value"),
+            );
+        }
         let http = reqwest::Client::builder()
             .default_headers(headers)
             .build()
@@ -181,7 +199,12 @@ impl Chat for DeepSeek {
         Box::pin(try_stream! {
             let model = resolve_model(model.as_ref(), default_model.as_ref());
             let body = Self::chat_body(&req, model.as_deref(), true);
-            let response = http.post(&url).bearer_auth(&api_key).json(&body).send().await.map_transport(DeepSeek::NAME)?;
+            let request = bearer_auth(http.post(&url), api_key.as_deref());
+            let response = request
+                .json(&body)
+                .send()
+                .await
+                .map_transport(DeepSeek::NAME)?;
             let response = check_status(DeepSeek::NAME, response, model.as_deref()).await?;
             let mut finish: Option<FinishReason> = None;
             let mut payloads = Box::pin(sse_payloads(DeepSeek::NAME, response.bytes_stream()));

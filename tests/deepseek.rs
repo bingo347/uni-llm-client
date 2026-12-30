@@ -11,7 +11,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 type Client = UniClient<DeepSeek>;
 
 fn client(server: &MockServer) -> Client {
-    DeepSeekBuilder::new("sk-ds-test")
+    DeepSeekBuilder::new()
+        .api_key("sk-ds-test")
         .base_url(server.uri())
         .model("deepseek-chat")
         .build()

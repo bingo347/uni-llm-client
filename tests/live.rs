@@ -26,7 +26,8 @@ fn question() -> ChatRequest {
 #[tokio::test]
 #[ignore = "live API call"]
 async fn live_openai_chat() {
-    let client = uni_llm_client::OpenAiBuilder::new(require_env("OPENAI_API_KEY"))
+    let client = uni_llm_client::OpenAiBuilder::new()
+        .api_key(require_env("OPENAI_API_KEY"))
         .model("gpt-4o-mini")
         .build();
     let response = client.chat(&question()).await.unwrap();
@@ -37,7 +38,8 @@ async fn live_openai_chat() {
 #[tokio::test]
 #[ignore = "live API call"]
 async fn live_openai_models() {
-    let client = uni_llm_client::OpenAiBuilder::new(require_env("OPENAI_API_KEY"))
+    let client = uni_llm_client::OpenAiBuilder::new()
+        .api_key(require_env("OPENAI_API_KEY"))
         .model("gpt-4o-mini")
         .build();
     assert_ne!(
@@ -50,7 +52,8 @@ async fn live_openai_models() {
 #[tokio::test]
 #[ignore = "live API call"]
 async fn live_anthropic_chat() {
-    let client = uni_llm_client::AnthropicBuilder::new(require_env("ANTHROPIC_API_KEY"))
+    let client = uni_llm_client::AnthropicBuilder::new()
+        .api_key(require_env("ANTHROPIC_API_KEY"))
         .model("claude-sonnet-4-5")
         .build();
     let response = client.chat(&question()).await.unwrap();
@@ -61,7 +64,8 @@ async fn live_anthropic_chat() {
 #[tokio::test]
 #[ignore = "live API call"]
 async fn live_gemini_chat() {
-    let client = uni_llm_client::GeminiBuilder::new(require_env("GEMINI_API_KEY"))
+    let client = uni_llm_client::GeminiBuilder::new()
+        .api_key(require_env("GEMINI_API_KEY"))
         .model("gemini-2.0-flash")
         .build();
     let response = client.chat(&question()).await.unwrap();
@@ -72,7 +76,8 @@ async fn live_gemini_chat() {
 #[tokio::test]
 #[ignore = "live API call"]
 async fn live_gemini_embeddings() {
-    let client = uni_llm_client::GeminiBuilder::new(require_env("GEMINI_API_KEY"))
+    let client = uni_llm_client::GeminiBuilder::new()
+        .api_key(require_env("GEMINI_API_KEY"))
         .model("gemini-embedding-001")
         .build();
     let embeddings = client
@@ -86,7 +91,8 @@ async fn live_gemini_embeddings() {
 #[tokio::test]
 #[ignore = "live API call"]
 async fn live_deepseek_chat() {
-    let client = uni_llm_client::DeepSeekBuilder::new(require_env("DEEPSEEK_API_KEY"))
+    let client = uni_llm_client::DeepSeekBuilder::new()
+        .api_key(require_env("DEEPSEEK_API_KEY"))
         .model("deepseek-chat")
         .build();
     let response = client.chat(&question()).await.unwrap();

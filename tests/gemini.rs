@@ -12,7 +12,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 type Client = UniClient<Gemini>;
 
 fn client(server: &MockServer) -> Client {
-    GeminiBuilder::new("goog-test")
+    GeminiBuilder::new()
+        .api_key("goog-test")
         .base_url(format!("{}/v1beta", server.uri()))
         .model("gemini-2.0-flash")
         .build()
@@ -212,7 +213,8 @@ async fn embeddings_use_batch_endpoint() {
 }
 
 fn client_with_model(server: &MockServer, model: &str) -> UniClient<Gemini> {
-    GeminiBuilder::new("goog-test")
+    GeminiBuilder::new()
+        .api_key("goog-test")
         .base_url(format!("{}/v1beta", server.uri()))
         .model(model)
         .build()

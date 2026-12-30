@@ -137,6 +137,28 @@ pub fn resolve_model(requested: Option<&ModelId>, default: Option<&ModelId>) -> 
 }
 
 /// Inserts the `model` field into a request body when a model is known.
+/// Attaches `Authorization: Bearer <key>` to a request when a key is
+/// configured; keyless gateways and local servers send no header.
+pub fn bearer_auth(req: reqwest::RequestBuilder, api_key: Option<&str>) -> reqwest::RequestBuilder {
+    match api_key {
+        Some(api_key) => req.bearer_auth(api_key),
+        None => req,
+    }
+}
+
+/// Attaches a provider API key header (e.g. `x-api-key` or
+/// `x-goog-api-key`) to a request when a key is configured.
+pub fn api_key_header(
+    req: reqwest::RequestBuilder,
+    header: &str,
+    api_key: Option<&str>,
+) -> reqwest::RequestBuilder {
+    match api_key {
+        Some(api_key) => req.header(header, api_key),
+        None => req,
+    }
+}
+
 pub fn insert_model(body: &mut Value, model: Option<&str>) {
     if let (Some(map), Some(model)) = (body.as_object_mut(), model) {
         map.insert("model".to_owned(), serde_json::json!(model));
