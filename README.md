@@ -4,8 +4,6 @@ A universal async Rust client for LLM APIs: **OpenAI, Anthropic,
 Gemini, Ollama and DeepSeek** behind a single interface. Write your code
 once — switch providers by swapping the client.
 
-> Status: 🚧 under development (see [AGENTS.md](AGENTS.md) — the technical spec).
-
 ## Features
 
 - **Generate / Chat** — simple generation and multi-message conversations
